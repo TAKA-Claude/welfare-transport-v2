@@ -484,8 +484,13 @@ function buildUseRecord(){
   return r;
 }
 async function sendRecord(rec){
-  const res=await fetch(GAS_URL+'?data='+encodeURIComponent(JSON.stringify(rec)));
-  const j=await res.json();if(j.result!=='ok')throw new Error(j.error||'save error');return j;
+  // 空の項目は送らない／POST（本文）で送る＝日本語でもURLが長くなりすぎない。25秒で打ち切り、端末に保存して再送。
+  const slim={};Object.keys(rec).forEach(k=>{if(rec[k]!==''&&rec[k]!==null&&rec[k]!==undefined)slim[k]=rec[k]});
+  const ac=new AbortController(),to=setTimeout(()=>ac.abort(),25000);
+  try{
+    const res=await fetch(GAS_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(slim),signal:ac.signal});
+    const j=await res.json();if(j.result!=='ok')throw new Error(j.error||'save error');return j;
+  }finally{clearTimeout(to)}
 }
 async function flushOutbox(){
   let q=outboxGet();if(!q.length)return 0;const rest=[];
@@ -493,11 +498,14 @@ async function flushOutbox(){
   outboxSet(rest);return q.length-rest.length;
 }
 async function finish(){
-  if(finish.busy)return;finish.busy=true;
+  if(finish.busy)return;
+  const k0=S.calc||{};
+  if(!confirm('この内容で記録しますか？\n\n'+S.member+'　お支払い合計 '+(k0.grand||0).toLocaleString()+'円\n（記録したあとは、この画面では直せません）'))return;
+  finish.busy=true;
   const btn=document.querySelector('#sum-card ~ .btn.green, button[onclick="finish()"]');if(btn){btn.disabled=true;btn.textContent='送信中…'}
   const rec=buildUseRecord();
   try{await sendRecord(rec);alert('スプレッドシートに記録しました');}
-  catch(e){const q=outboxGet();q.push(rec);outboxSet(q);alert('通信できなかったため、この端末に一時保存しました。電波のよい所で次にアプリを開くと自動で再送します。\n（'+S.member+'　'+rec.recordedDate+'）');}
+  catch(e){const q=outboxGet();q.push(rec);outboxSet(q);alert('通信できなかった（または時間がかかった）ため、この端末に一時保存しました。電波のよい所で次にアプリを開くと自動で再送します。\n（'+S.member+'　'+rec.recordedDate+'）');}
   S=null;save();finish.busy=false;render();updateOutboxNote();
 }
 function updateOutboxNote(){const n=outboxGet().length,e=document.getElementById('outbox-note');if(e)e.textContent=n?`⚠ 未送信の記録が${n}件あります（自動で再送します）`:''}
