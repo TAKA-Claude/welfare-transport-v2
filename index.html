@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ともなり メーター v2 プロトタイプ</title>
+<style>
+:root{--bg:#f4f6fb;--card:#fff;--text:#1a2332;--gray:#6b7689;--blue:#2f6fed;--green:#00a86b;--gold:#e69b13;--purple:#9333ea;--red:#e14343;--line:#e3e8f1}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{font-family:-apple-system,"Hiragino Sans",sans-serif;background:var(--bg);color:var(--text);padding:0 0 40px}
+header{background:linear-gradient(135deg,#2f6fed,#4a86ff);color:#fff;padding:14px 18px;font-weight:800;font-size:17px;display:flex;justify-content:space-between;align-items:center}
+header small{font-weight:600;opacity:.85;font-size:12px}
+.wrap{padding:14px;max-width:520px;margin:auto}
+.card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+.lab{font-size:12px;color:var(--gray);font-weight:700;margin-bottom:8px}
+select,input[type=text],input[type=tel],input[type=time]{width:100%;font-size:17px;padding:12px;border:1.5px solid var(--line);border-radius:10px;background:#fff;color:var(--text)}
+input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing:2px}
+.svc{display:flex;gap:8px}
+.svc button{flex:1;border:2px solid var(--line);background:#fff;border-radius:12px;padding:12px 4px;font-weight:800;font-size:13px;color:var(--gray);line-height:1.4}
+.svc button .n{display:block;font-size:20px}
+.svc button.on1{border-color:var(--blue);background:#eaf1ff;color:var(--blue)}
+.svc button.on2{border-color:var(--green);background:#e5f8f0;color:var(--green)}
+.svc button.on3{border-color:var(--purple);background:#f3e8ff;color:var(--purple)}
+.svc button.off{opacity:.35}
+.trip{display:flex;gap:8px}.trip button{flex:1;border:2px solid var(--line);background:#fff;border-radius:12px;padding:10px 6px;text-align:center;color:var(--gray);font-weight:800;font-size:15px;line-height:1.5}.trip button small{display:block;font-weight:600;font-size:11px;margin-top:4px}.trip button.on{border-color:var(--blue);background:#eaf1ff;color:var(--blue)}
+.hint{font-size:12px;color:var(--gray);margin-top:8px;line-height:1.6}
+.btn{width:100%;border:none;border-radius:14px;padding:16px;font-size:17px;font-weight:800;color:#fff;background:var(--blue);margin-top:8px}
+.btn.green{background:var(--green)}.btn.purple{background:var(--purple)}.btn.gray{background:#8a94a6}.btn.red{background:var(--red)}
+.btn.ghost{background:#fff;color:var(--blue);border:2px solid var(--blue)}
+.big{font-size:46px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:1px}
+.row{display:flex;justify-content:space-between;padding:7px 0;font-size:14px;border-bottom:1px dashed var(--line)}
+.row:last-child{border:none}
+.tl{border-left:3px solid var(--line);margin-left:8px;padding-left:12px}
+.tl .it{position:relative;padding:6px 0;font-size:14px}
+.tl .it:before{content:"";position:absolute;left:-19px;top:12px;width:11px;height:11px;border-radius:50%;background:var(--line)}
+.tl .it.leg:before{background:var(--blue)}.tl .it.stop:before{background:var(--purple)}.tl .it.now:before{box-shadow:0 0 0 4px rgba(47,111,237,.25)}
+.tl .t{font-size:12px;color:var(--gray)}
+.banner{background:#fff7e0;border:1.5px solid #f3c969;border-radius:12px;padding:10px 12px;font-size:13px;margin-bottom:12px;line-height:1.6}
+.badge{display:inline-block;border-radius:6px;padding:2px 7px;font-size:11px;font-weight:800;color:#fff;margin-right:4px}
+.bw{background:var(--gold)}.b1{background:var(--blue)}.b2{background:var(--green)}.b3{background:var(--purple)}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:flex-end;z-index:9}
+.modal.show{display:flex}.modal .sheet{background:#fff;width:100%;border-radius:20px 20px 0 0;padding:18px;max-width:520px;margin:auto}
+.hide{display:none}
+.right{text-align:right}
+
+.sync-badge{display:inline-flex;align-items:center;gap:5px;background:rgba(255,255,255,.18);border-radius:20px;padding:5px 10px;font-size:11px;font-weight:700;color:#fff;border:1px solid rgba(255,255,255,.3);transition:all .4s}
+.sync-badge.checking{background:rgba(245,166,35,.35)}.sync-badge.ok{background:rgba(0,168,107,.35)}.sync-badge.error{background:rgba(225,67,67,.4)}
+.sync-dot{width:7px;height:7px;border-radius:50%;background:#9aa4b5;transition:background .4s}
+.sync-badge.checking .sync-dot{background:var(--gold);animation:blink 1s infinite}.sync-badge.ok .sync-dot{background:#3be39a;animation:blink 2s infinite}.sync-badge.error .sync-dot{background:#ff8a8a}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.35}}
+</style></head><body>
+<header><span>🚐 ともなり メーター v2<br><small id="hd-sub">プロトタイプ</small></span><span class="sync-badge checking" id="sync-badge" onclick="showSyncErr()"><span class="sync-dot"></span><span id="sync-label">連動確認中</span></span></header>
+<div id="outbox-note" style="color:#c2410c;font-size:13px;font-weight:700;padding:4px 14px"></div>
+<div class="wrap">
+
+<!-- ① 受付 -->
+<section id="s-setup">
+ <div class="card"><div class="lab">ドライバー／利用者</div>
+  <select id="driver"><option>髙田</option><option>テスト運転手</option></select>
+  <select id="member" style="margin-top:8px"><option>山田太郎</option><option>鈴木花子</option></select></div>
+ <div class="card"><div class="lab">① ご利用のサービス（組み合わせ可）</div>
+  <div class="svc">
+   <button id="sv1" onclick="toggleSvc(1)"><span class="n">①</span>福祉<br>有償運送</button>
+   <button id="sv2" onclick="toggleSvc(2)"><span class="n">②</span>移動支援</button>
+   <button id="sv3" onclick="toggleSvc(3)"><span class="n">③</span>保険外<br>（自費）</button>
+  </div>
+  <div class="hint" id="svc-hint">①＋② または ①＋③ まで選べます（②と③は同時に使えません）</div>
+  <div id="oneway-wrap" class="hide" style="margin-top:12px"><div class="lab">①の乗り方</div>
+   <div class="trip"><button id="tr-rt" class="on" onclick="setTrip(false)">🔁 往復<small>自宅 → 行き先 → 自宅<br>（帰りも乗る）</small></button>
+   <button id="tr-ow" onclick="setTrip(true)">➡ 片道だけ<small>自宅 → 行き先<br>（着いたら終了）</small></button></div>
+   <div class="hint">帰りだけ乗る場合も「片道だけ」を選び、お迎え場所を行き先側にしてください。</div></div>
+ </div>
+ <div class="card"><div class="lab">② お迎え時刻（この時刻に自動でカウント開始）</div>
+  <input type="time" id="pickup" value="13:00" step="300">
+  <div class="hint">スマホではダイヤルが回る入力になります。渋滞などで遅れるときは、ここを事前に直してください。</div></div>
+ <div class="card hide" id="opt-card"><div class="lab">①のオプション</div>
+  <label style="font-size:14px;display:block;margin-bottom:8px"><input type="checkbox" id="opt-pickup"> 迎車・回送（＋300円／1回の利用につき1回）</label>
+  <label style="font-size:14px;display:block"><input type="checkbox" id="opt-wheel"> 車椅子（＋300円／1回の利用につき1回）</label></div>
+ <div class="card hide" id="plan-card"><div class="lab">予定のご利用時間（取消料の計算に使います）</div>
+  <select id="planned"><option value="60">1時間</option><option value="90">1時間30分</option><option value="120">2時間</option><option value="180">3時間</option><option value="240">4時間</option></select></div>
+ <div class="card hide" id="kaigo-card"><label style="font-size:14px"><input type="checkbox" id="kaigo"> 身体介護付き（②移動支援・③自費の料金に反映）</label></div>
+ <button class="btn" onclick="reserve()">この内容で待機する</button>
+</section>
+
+<!-- ② 待機（自動スタート待ち） -->
+<section id="s-wait" class="hide">
+ <div class="card" style="text-align:center">
+  <div class="lab">お迎え予定時刻</div><div class="big" id="wait-time">13:00</div>
+  <div class="hint" id="wait-count"></div>
+  <div id="wait-svcs" style="margin-top:8px"></div></div>
+ <div class="banner">時刻になると自動でカウントが始まります。アプリを閉じていても、開いた時点で予定時刻から数え直します。</div>
+ <button class="btn ghost" onclick="openTimeEdit('pickup')">お迎え時刻を直す</button>
+ <button class="btn gray" onclick="startNow()">今すぐ開始する</button>
+ <button class="btn red" onclick="openCancel()">利用を取り消す（取消料の計算）</button>
+ <div id="cancel-box" class="card hide" style="margin-top:12px"><div class="lab">取消の連絡</div>
+  <select id="c-timing" onchange="calcCancel()"><option value="free">予約時刻の60分前までに連絡あり</option><option value="late">60分前を過ぎてから取消</option><option value="none">連絡なしで不在</option></select>
+  <label style="font-size:14px;display:block;margin-top:10px"><input type="checkbox" id="c-waive" onchange="calcCancel()"> 取消料を免除する（やむを得ない事情）</label>
+  <select id="c-reason" style="margin-top:8px" onchange="calcCancel()"><option value="">免除の理由（免除するときだけ）</option><option>体調不良</option><option>入院</option><option>その他やむを得ない事情（メモ）</option><option>事業者の判断で免除</option></select>
+  <input id="c-memo" placeholder="メモ（その他やむを得ない事情のときは必須）" style="margin-top:8px">
+  <label id="c-bill2-wrap" class="hide" style="font-size:14px;display:block;margin-top:10px"><input type="checkbox" id="c-bill2" onchange="calcCancel()"> ②移動支援の取消料を今回は請求する（既定：請求しない）</label>
+  <div id="c-result" style="margin-top:12px"></div>
+  <button class="btn red" onclick="confirmCancel()">この内容で取り消す</button></div>
+</section>
+
+<!-- ③ 進行 -->
+<section id="s-run" class="hide">
+ <div id="auto-banner" class="banner hide"></div>
+ <div class="card" id="now-card"></div>
+ <div class="card"><div class="lab" id="memo-lab">立ち寄り先メモ（次の到着で記録）</div>
+  <input type="text" id="memo" placeholder="例：郵便局／イオン">
+  <div id="run-btns"></div></div>
+ <div class="card"><div class="lab">これまでの流れ</div><div class="tl" id="tl"></div></div>
+</section>
+
+<!-- ④ まとめ -->
+<section id="s-sum" class="hide">
+ <div class="card hide" id="undo-sum"><button class="btn ghost" style="margin:0;border-color:#8a94a6;color:#6b7689" onclick="undoLast()">↩ 終了を押し間違えた（元に戻す）</button></div>
+ <div class="card" id="sum-card"></div>
+ <div class="card"><div class="lab">実費（立替・割増対象外）</div>
+  <div id="exp-t-wrap" class="hide" style="margin-bottom:10px"><div class="hint" style="margin:0 0 6px"><span class="badge b1">①運送の実費</span>有料道路・駐車料金</div>
+   <div style="display:grid;grid-template-columns:1fr 1.4fr;gap:8px"><input type="tel" id="exp-t-amt" placeholder="金額" oninput="renderSum()"><input type="text" id="exp-t-memo" placeholder="メモ（高速代など）"></div></div>
+  <div id="exp-c-wrap" class="hide"><div class="hint" style="margin:0 0 6px"><span class="badge b3">③付き添いの実費</span>交通費・入場料など（明細6に含めて請求）</div>
+   <div style="display:grid;grid-template-columns:1fr 1.4fr;gap:8px"><input type="tel" id="exp-c-amt" placeholder="金額" oninput="renderSum()"><input type="text" id="exp-c-memo" placeholder="メモ（電車代・入場料など）"></div></div>
+  <div class="hint" id="exp-none">この利用で入力できる実費はありません（②のみ）</div></div>
+ <div class="card"><div class="lab">修正履歴</div><div id="audit" class="hint"></div></div>
+ <button class="btn green" onclick="finish()">記録する（本番ではスプレッドシートへ送信）</button>
+</section>
+</div>
+
+<div class="modal" id="m-edit"><div class="sheet">
+ <div class="lab" id="m-title">開始時刻を直す</div>
+ <input type="time" id="m-time" step="60">
+ <div class="lab" style="margin-top:12px">理由（必須）</div>
+ <select id="m-reason"><option value="">選んでください</option><option>渋滞・遅れ</option><option>お迎えが早まった</option><option>ボタン押し忘れ</option><option>利用者の都合</option><option>その他</option></select>
+ <button class="btn" onclick="saveTimeEdit()">修正する</button><button class="btn gray" onclick="closeM()">やめる</button>
+</div></div>
+
+<script>
+const KEY='tomonari_v2_trip';
+const GAS_URL='https://script.google.com/macros/s/AKfycbxG7_NC7SdwyvrVe8OBGRy7aKKemRdql-29yiHz_40_FVBNj9PgB8xgZuvZBPK0G6PZeg/exec';
+let MEMBERS=[];
+function showSyncErr(){alert('連携の状態：'+(document.getElementById('sync-label').textContent)+'\n接続先：'+GAS_URL.slice(0,60)+'…\n画面の場所：'+location.protocol+'//'+(location.host||'(ファイル)')+'\nエラー内容：'+(window.__syncErr||'なし'))}
+function setSync(type,label){const b=document.getElementById('sync-badge');b.className='sync-badge '+type;document.getElementById('sync-label').textContent=label}
+async function loadLists(){
+  setSync('checking','連動確認中');
+  try{
+    const [d,m]=await Promise.all([fetch(GAS_URL+'?action=getDrivers').then(r=>r.json()),fetch(GAS_URL+'?action=getMembers').then(r=>r.json())]);
+    const ds=document.getElementById('driver'),ms=document.getElementById('member');
+    if((d.drivers||[]).length)ds.innerHTML=d.drivers.map(x=>`<option>${x.name}</option>`).join('');
+    MEMBERS=m.members||[];MEMBERS.forEach(x=>{const raw=String(x.burden??'').trim();let n=NaN;
+      if(raw!==''){const v=parseFloat(raw.replace(/[^0-9.]/g,''));if(!isNaN(v)){n=raw.includes('割')?v*10:(v>0&&v<1?v*100:v)}}
+      x.burden=(n>=0&&n<=100)?Math.round(n):10;x.burdenOk=(n>=0&&n<=100)});
+    if(MEMBERS.length)ms.innerHTML=MEMBERS.map(x=>`<option>${x.name}</option>`).join('');
+    setSync('ok','スプシ連携中');
+    flushOutbox().then(()=>updateOutboxNote());
+  }catch(e){window.__syncErr=String(e&&e.message||e);setSync('error','連携エラー（デモ名簿）')}
+}
+function onMemberChange(){const m=MEMBERS.find(x=>x.name===document.getElementById('member').value);
+  if(m&&('kaigo' in m))document.getElementById('kaigo').checked=['○','◯','あり','有','1','TRUE','true'].includes(String(m.kaigo).trim())}
+const FARE={base15:900,base15Kaigo:1250,unitMin:15,minUnits:4};
+const WAIT={thresh:10,unit:250};
+const FARE2={base:520,baseDist:1030,addFare:100,addDist:300,pickup:300,wheelchair:300,nightRate:0.2,
+  supportNone:{r20:800,r30:1500,r60:2250,r90:3000,addPer30:750},supportKaigo:{r20:2300,r30:4000,r60:5800,r90:6620,addPer30:820},
+  zoneRate:{day:0,eve:0.25,night:0.5}};
+function calcFare(distM){return distM<=FARE2.baseDist?FARE2.base:FARE2.base+Math.ceil((distM-FARE2.baseDist)/FARE2.addDist)*FARE2.addFare}
+function calcWaitFee(min){return min<=WAIT.thresh?0:Math.ceil((min-WAIT.thresh)/10)*WAIT.unit}
+function calcSupportFee(min,zone,kaigo){
+  if(min<20)return{base:0,zoneAdd:0,total:0};
+  const t=kaigo?FARE2.supportKaigo:FARE2.supportNone;let base;
+  if(min<30)base=t.r20;else if(min<60)base=t.r30;else if(min<90)base=t.r60;else base=t.r90+Math.ceil((min-90)/30)*t.addPer30;
+  const zoneAdd=Math.floor(base*(FARE2.zoneRate[zone]||0));return{base,zoneAdd,total:base+zoneAdd}}
+function autoZone(ms){const h=new Date(ms).getHours()+new Date(ms).getMinutes()/60;if(h>=22||h<6)return'night';if((h>=6&&h<8)||(h>=18&&h<22))return'eve';return'day'}
+// GPS（現行アプリと同じ：精度100m以内、3m以上の移動だけ加算）
+let geoId=null,lastPos=null,gpsMsg='GPS取得中...';
+function hav(a,b){const R=6371000,dL=(b.latitude-a.latitude)*Math.PI/180,dN=(b.longitude-a.longitude)*Math.PI/180;
+  const x=Math.sin(dL/2)**2+Math.cos(a.latitude*Math.PI/180)*Math.cos(b.latitude*Math.PI/180)*Math.sin(dN/2)**2;return R*2*Math.atan2(Math.sqrt(x),Math.sqrt(1-x))}
+function startGPS(){
+  if(geoId!==null)return;lastPos=null;
+  if(!navigator.geolocation){gpsMsg='GPS非対応';return}
+  geoId=navigator.geolocation.watchPosition(pos=>{
+    gpsMsg=`GPS受信中 (±${Math.round(pos.coords.accuracy)}m)`;
+    const c=S&&S.items&&cur();if(!c||c.type!=='leg'||S.phase!=='run')return;
+    if(pos.coords.accuracy<100){
+      if(lastPos){const d=hav(lastPos,pos.coords);if(d>3){c.distM=(c.distM||0)+d}
+        if((c.distM||0)-(c.lastRec||0)>=200||!(c.coords||[]).length){(c.coords=c.coords||[]).push([+pos.coords.latitude.toFixed(5),+pos.coords.longitude.toFixed(5)]);c.lastRec=c.distM}}
+      else{(c.coords=c.coords||[]).push([+pos.coords.latitude.toFixed(5),+pos.coords.longitude.toFixed(5)]);c.lastRec=0}
+      lastPos={latitude:pos.coords.latitude,longitude:pos.coords.longitude};save()}
+  },()=>{gpsMsg='GPS取得失敗'},{enableHighAccuracy:true,maximumAge:1000,timeout:10000});
+}
+function stopGPS(){if(geoId!==null){navigator.geolocation.clearWatch(geoId);geoId=null}lastPos=null}
+function syncGPS(){const c=S&&S.items&&S.items.length?cur():null;if(S&&S.phase==='run'&&c&&c.type==='leg')startGPS();else stopGPS()}
+function legTotalM(){return S.items.filter(i=>i.type==='leg').reduce((a,i)=>a+(i.distM||0),0)}
+function nightNow(){const h=new Date().getHours();return h>=22||h<5}
+const COMP_PCT={day:0,holiday:20,eve:25,night:50,newyear:50};
+const COMP_LABEL={day:'平日日中',holiday:'土日祝',eve:'早朝・夜間',night:'深夜',newyear:'年末年始'};
+const HOLIDAYS=['2026-11-23','2027-01-01','2027-01-11'];
+let S=null, editTarget=null;
+
+function load(){try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){S=null}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+function fmt(ms){const d=new Date(ms);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
+function mmss(sec){sec=Math.max(0,sec);const h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),s=sec%60;return (h?h+':':'')+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0')}
+function show(id){['setup','wait','run','sum'].forEach(k=>document.getElementById('s-'+k).classList.toggle('hide',k!==id))}
+
+// ---- サービス選択（②と③は排他）
+const sel={1:false,2:false,3:false};let onewayMode=false;
+function setTrip(v){onewayMode=v;document.getElementById('tr-rt').className=v?'':'on';document.getElementById('tr-ow').className=v?'on':''}
+function toggleSvc(n){
+  sel[n]=!sel[n];
+  if(n===2&&sel[2])sel[3]=false;
+  if(n===3&&sel[3])sel[2]=false;
+  [1,2,3].forEach(i=>{const b=document.getElementById('sv'+i);b.className=sel[i]?'on'+i:''});
+  document.getElementById('oneway-wrap').classList.toggle('hide',!sel[1]);
+  document.getElementById('kaigo-card').classList.toggle('hide',!(sel[2]||sel[3]));
+  document.getElementById('plan-card').classList.toggle('hide',!(sel[2]||sel[3]));
+  document.getElementById('opt-card').classList.toggle('hide',!sel[1]);
+  const h=document.getElementById('svc-hint');
+  h.textContent=sel[1]&&!sel[2]&&!sel[3]?'①だけ：車の運送のみ（立ち寄りの時間は計算しません）':(!sel[1]&&(sel[2]||sel[3]))?'お迎え（玄関）の時刻からカウントを始め、立ち寄り先ごとに記録します（車の運賃はかかりません）':'①＋② または ①＋③ まで選べます（②と③は同時に使えません）';
+}
+function svcBadges(sv){return [1,2,3].filter(i=>sv[i]).map(i=>`<span class="badge b${i}">${['','①福祉有償運送','②移動支援','③保険外（自費）'][i]}</span>`).join('')}
+
+// ---- 予約→自動スタート
+function pickupMs(hhmm){const [h,m]=hhmm.split(':').map(Number);const d=new Date();d.setHours(h,m,0,0);return d.getTime()}
+function reserve(){
+  if(!sel[1]&&!sel[2]&&!sel[3]){alert('サービスを選んでください');return}
+  S={phase:'wait',driver:document.getElementById('driver').value,member:document.getElementById('member').value,
+     sv:{...sel},oneway:onewayMode,kaigo:(sel[2]||sel[3])&&document.getElementById('kaigo').checked,plannedMin:parseInt(document.getElementById('planned').value,10),opts:{pickup:sel[1]&&document.getElementById('opt-pickup').checked,wheel:sel[1]&&document.getElementById('opt-wheel').checked,night:false},burden:(()=>{const b=(MEMBERS.find(x=>x.name===document.getElementById('member').value)||{}).burden;return (typeof b==='number')?b:10})(),
+     pickupMs:pickupMs(document.getElementById('pickup').value),startedMs:null,autoStarted:false,items:[],audit:[],expense:{amount:0,memo:''},endMs:null};
+  save();render();
+}
+function startAt(ms,auto){
+  S.phase='run';S.startedMs=ms;S.autoStarted=auto;
+  // お迎え時刻から最初の項目を開始：①があれば車区間、なければ立ち寄り(②/③)
+  S.items=[S.sv[1]?{type:'leg',startMs:ms,endMs:null,memo:'お迎え→',distM:0}:{type:'stop',svc:S.sv[3]?3:2,startMs:ms,endMs:null,memo:''}];
+  save();render();
+}
+function startNow(){
+  const early=Math.max(0,Math.round((S.pickupMs-Date.now())/60000));
+  const msg=early>0?`予定（${fmt(S.pickupMs)}）より${early}分早いですが、今（${fmt(Date.now())}）から開始します。\nよろしいですか？`:`今（${fmt(Date.now())}）から開始します。\nよろしいですか？`;
+  if(!confirm(msg))return;
+  if(early>0)S.audit.push({who:S.driver,at:fmt(Date.now()),what:'開始（今すぐ）',from:fmt(S.pickupMs),to:fmt(Date.now()),reason:'予定より早く開始'});
+  startAt(Date.now(),false);
+}
+function openCancel(){document.getElementById('cancel-box').classList.remove('hide');calcCancel()}
+function cancelCalc(){
+  const t=document.getElementById('c-timing').value,waive=document.getElementById('c-waive').checked;
+  const rows=[];let csvT=0,csvC=0;
+  if(S.sv[1]){const f=(t==='free'||waive)?0:520;csvT=f;rows.push(`<div class="row"><span>明細2　取消料（福祉有償運送）</span><b>${f.toLocaleString()}円</b></div>`)}
+  if(S.sv[3]){
+    const c=calc3([{s:S.pickupMs,e:S.pickupMs+S.plannedMin*60000}],S.kaigo);
+    const rate=t==='free'?0:t==='late'?0.5:1,f=waive?0:Math.floor(c.total*rate);csvC=f;
+    rows.push(`<div class="row"><span>明細8　取消料（外出付き添い）<br><small style="color:var(--gray)">予定${S.plannedMin}分＝${c.total.toLocaleString()}円の${rate*100}%</small></span><b>${f.toLocaleString()}円</b></div>`)}
+  let plan2=0,fee2=0,bill2=false;
+  if(S.sv[2]){
+    const z=autoZone(S.pickupMs),f=calcSupportFee(S.plannedMin,z,S.kaigo);plan2=Math.floor(f.total*(S.burden??10)/100);
+    const rate=t==='free'?0:t==='late'?0.5:1;fee2=waive?0:Math.floor(plan2*rate);
+    bill2=document.getElementById('c-bill2').checked&&!waive&&fee2>0;
+    rows.push(`<div class="row"><span>②移動支援の取消料<br><small style="color:var(--gray)">予定${S.plannedMin}分の自己負担${plan2.toLocaleString()}円の${rate*100}%＝${fee2.toLocaleString()}円</small></span><b>${bill2?'明細8に載せる '+fee2.toLocaleString()+'円':'記録のみ（請求しない）'}</b></div>`);
+  }
+  document.getElementById('c-bill2-wrap').classList.toggle('hide',!S.sv[2]);
+  return{rows,csvT,csvC,t,waive,plan2,fee2,bill2};
+}
+function calcCancel(){const r=cancelCalc();document.getElementById('c-result').innerHTML=r.rows.join('')+(r.waive?`<div class="hint">免除：${document.getElementById('c-reason').value||'理由を選んでください'}</div>`:'')}
+function confirmCancel(){
+  const r=cancelCalc();
+  if(r.waive&&!document.getElementById('c-reason').value){alert('免除するときは理由を選んでください');return}
+  if(r.waive&&document.getElementById('c-reason').value.startsWith('その他')&&!document.getElementById('c-memo').value.trim()){alert('「その他やむを得ない事情」のときはメモを入れてください');return}
+  saveCancel(r);
+  alert('取消を記録しました\n明細2：'+r.csvT+'円　明細8：'+(r.csvC+(r.bill2?r.fee2:0))+'円'+(S.sv[2]?'\n②移動支援：予定自己負担'+r.plan2+'円／取消料'+r.fee2+'円（'+(r.bill2?'請求する':'記録のみ・請求しない')+'）':'')+(r.waive?'\n免除：'+document.getElementById('c-reason').value:''));
+  S=null;save();render();
+}
+function cancelAll(){openCancel()}
+async function saveCancel(r){
+  const rec=baseRec('取消'),reason=document.getElementById('c-reason').value;
+  const timing={free:'60分前までに連絡あり',late:'60分前を過ぎて取消',none:'連絡なし'}[r.t];
+  const fee8=r.csvC+(r.bill2?r.fee2:0);
+  Object.assign(rec,{recordedDate:ymd(Date.now()),month:ym(S.pickupMs),startTime:fmt(S.pickupMs),cancelTiming:timing,plannedMin:S.plannedMin,
+    plan2:r.plan2||'',fee2calc:S.sv[2]?r.fee2:'',bill2:S.sv[2]?(r.bill2?'請求する':'請求しない'):'',cancelFee2:r.csvT,cancelFee8:fee8,
+    waive:r.waive?'免除':'',waiveReason:r.waive?reason:'',waiveMemo:document.getElementById('c-memo').value,
+    ippanTotal:r.csvT,kabuTotal:fee8,grand:r.csvT+fee8,
+    audit:S.audit.map(a=>`${a.at} ${a.who}:${a.what} ${a.from}→${a.to}(${a.reason})`).join(' || ')});
+  try{await sendRecord(rec)}catch(e){const q=outboxGet();q.push(rec);outboxSet(q);updateOutboxNote()}
+}
+function tick(){
+  if(S&&S.phase==='run'&&S.sv[1]&&S.opts&&!S.opts.night&&nightNow()){S.opts.night=true;save()}
+  if(S&&S.phase==='wait'&&Date.now()>=S.pickupMs)startAt(S.pickupMs,true); // 時刻から数え直す（遅れて開いても予定時刻が起点）
+  if(S&&S.phase==='wait'){const d=Math.floor((S.pickupMs-Date.now())/1000);document.getElementById('wait-count').textContent='開始まであと '+mmss(d)}
+  if(S&&S.phase==='run')renderNow();
+}
+
+// ---- 進行
+function cur(){return S.items[S.items.length-1]}
+function snap(label){S.undo={label,at:Date.now(),items:JSON.parse(JSON.stringify(S.items)),phase:S.phase,endMs:S.endMs}}
+function warnLog(msg){S.audit.push({who:S.driver,at:fmt(Date.now()),what:'警告を確認して続行',from:'',to:'',reason:msg.split('\n')[0]})}
+// いつもと違う押し方のとき警告を出す。続けるなら true
+function guardAction(name,isEnd){
+  const c=cur(),sec=Math.floor((Date.now()-c.startMs)/1000),w=[];
+  if(sec<30)w.push(`前の操作からまだ${sec}秒です。押し間違いではありませんか？`);
+  if(isEnd){
+    const stops=S.items.filter(i=>i.type==='stop').length;
+    if((S.sv[2]||S.sv[3])&&stops===0)w.push('立ち寄り先が1か所も記録されていません。');
+    if((Date.now()-S.startedMs)<5*60000)w.push('開始してから5分もたっていません。');
+    if(c.type==='stop'&&sec<60)w.push('今の立ち寄りは1分未満です。');
+  }
+  if(!w.length)return true;
+  const m=`⚠ いつもと違う操作です（${name}）\n\n`+w.join('\n')+'\n\nこのまま進めますか？';
+  if(!confirm(m))return false;
+  warnLog(w[0]);return true;
+}
+function undoLast(){
+  if(!S.undo)return;
+  const u=S.undo,ago=Math.round((Date.now()-u.at)/1000);
+  const m=`⚠ 元に戻します\n\n直前の操作「${u.label}」（${fmt(u.at)}、${ago}秒前）を取り消し、その時刻の記録を消します。\n進行中の時間は、前の状態から続けて数えます。\n\nよろしいですか？`;
+  if(!confirm(m))return;
+  S.items=u.items;S.phase=u.phase==='sum'?'run':u.phase;S.endMs=null;
+  S.audit.push({who:S.driver,at:fmt(Date.now()),what:'元に戻す',from:u.label,to:'',reason:'押し間違い'});
+  S.undo=null;save();render();
+}
+function closeCur(ms){const c=cur();if(c&&c.endMs==null)c.endMs=ms}
+function arrive(kind){ // 車→立ち寄り（kind: 'main'=②/③、'w'=①の待機）
+  if(!guardAction('到着'))return;snap(kind==='w'?'到着（待機）':'到着');
+  const ms=Date.now();closeCur(ms);
+  S.items.push({type:'stop',svc:kind==='w'?'w':(S.sv[3]?3:2),startMs:ms,endMs:null,memo:document.getElementById('memo').value.trim()});
+  document.getElementById('memo').value='';save();render();
+}
+function depart(){ // 立ち寄り→車
+  if(!guardAction('出発'))return;snap('出発');
+  const ms=Date.now();closeCur(ms);S.items.push({type:'leg',startMs:ms,endMs:null,memo:'',distM:0});save();render();
+}
+function nextStop(){ // ①なしで次の立ち寄り先へ
+  if(!guardAction('次の立ち寄り先へ'))return;snap('次の立ち寄り先へ');
+  const ms=Date.now();closeCur(ms);
+  S.items.push({type:'stop',svc:S.sv[3]?3:2,startMs:ms,endMs:null,memo:document.getElementById('memo').value.trim()});
+  document.getElementById('memo').value='';save();render();
+}
+function endTrip(){if(!guardAction('終了',true))return;snap('終了');closeCur(Date.now());S.endMs=Date.now();S.phase='sum';save();render()}
+
+function renderNow(){
+  const c=cur();if(!c)return;const sec=Math.floor((Date.now()-c.startMs)/1000);
+  const isLeg=c.type==='leg';
+  const title=isLeg?'🚐 車で移動中（①福祉有償運送）':`${c.svc==='w'?'⏳ 待機中':'📍 立ち寄り中'}：${c.memo||'（メモなし）'}　<span class="badge b${c.svc==='w'?'w':c.svc}">${c.svc==='w'?'①待機':c.svc===3?'③自費':'②移動支援'}</span>`;
+  const st=S.items.filter(i=>i.type==='stop'&&i.svc===3);
+  const tot3=st.reduce((a,i)=>a+Math.floor(((i.endMs||Date.now())-i.startMs)/1000),0);
+  document.getElementById('now-card').innerHTML=`<div class="lab">いま</div><div style="font-weight:800;margin-bottom:6px">${title}</div>
+   <div class="big">${mmss(sec)}</div>${sec>3*3600?`<div class="hint" style="color:var(--red);font-weight:800">⚠ 3時間を超えています。終了や出発の押し忘れではありませんか？</div>`:''}${isLeg?`<div class="hint"><b>${((c.distM||0)/1000).toFixed(3)} km</b>（全区間 ${(legTotalM()/1000).toFixed(3)} km → 運賃 ${calcFare(legTotalM()).toLocaleString()}円）<br>${gpsMsg}</div>`:''}${S.opts&&S.opts.night?`<div class="hint" style="color:#7c3aed;font-weight:800">🌙 夜間割増（＋20%）が入っています</div>`:''}<div class="hint">${fmt(c.startMs)} から　<a href="#" onclick="openTimeEdit('item',${S.items.length-1});return false">開始時刻を直す</a></div>
+   ${c.svc==='w'?`<div class="hint" style="color:var(--gold);font-weight:800">待機：${Math.floor(sec/60)}分（10分までは無料、超えた分は10分ごとに250円）</div>`:''}${S.sv[3]?`<div class="hint" style="color:var(--purple);font-weight:800">③ 合計 ${Math.floor(tot3/60)}分（立ち寄り${st.length}か所）</div>`:''}`;
+}
+function render(){
+  load_if_null();
+  if(!S){show('setup');document.getElementById('hd-sub').textContent='新規';return}
+  document.getElementById('hd-sub').textContent=S.member;
+  if(S.phase==='wait'){show('wait');document.getElementById('wait-time').textContent=fmt(S.pickupMs);document.getElementById('wait-svcs').innerHTML=svcBadges(S.sv);return}
+  if(S.phase==='run'){
+    show('run');
+    const b=document.getElementById('auto-banner');
+    if(S.autoStarted&&!S.bannerClosed){b.classList.remove('hide');b.innerHTML=`⏱ 予定どおり ${fmt(S.startedMs)} に自動で開始しました。実際と違う場合は「開始時刻を直す」で修正してください。<br><a href="#" onclick="S.bannerClosed=1;save();render();return false">確認しました</a>`}else b.classList.add('hide');
+    const c=cur();let h='';
+    const hasMain=S.sv[2]||S.sv[3],canWait=S.sv[1]&&!S.oneway;
+    if(c.type==='leg'){
+      if(hasMain)h+=`<button class="btn purple" onclick="arrive('main')">📍 到着（${S.sv[3]?'③付き添い':'②移動支援'}を開始）</button>`;
+      if(canWait)h+=`<button class="btn" style="background:var(--gold)" onclick="arrive('w')">⏳ 到着（車で待機する）</button>`;
+      if(S.items.length>1||!hasMain)h+=`<button class="btn ${hasMain?'':'green'}" onclick="endTrip()">🏠 ${S.oneway?(hasMain?'ここで終了（片道）':'到着・終了（片道）'):'帰宅・終了'}</button>`;
+    }
+    else{
+      if(S.sv[1])h+=`<button class="btn" onclick="depart()">🚐 出発（車で次へ）</button>`;
+      else h+=`<button class="btn purple" onclick="nextStop()">➡ 次の立ち寄り先へ</button>`;
+      h+=`<button class="btn green" onclick="endTrip()">🏠 ${S.sv[1]?(S.oneway?'ここで終了（片道）':'帰宅・終了'):'終了（お送りして完了）'}</button>`;
+    }
+    if(S.undo)h+=`<button class="btn ghost" style="border-color:#8a94a6;color:#6b7689" onclick="undoLast()">↩ 直前の操作を元に戻す（${S.undo.label}）</button>`;
+    document.getElementById('run-btns').innerHTML=h;
+    document.getElementById('memo').parentElement.classList.toggle('hide',!(S.sv[2]||S.sv[3]));
+    document.getElementById('tl').innerHTML=S.items.map((i,ix)=>`<div class="it ${i.type}${ix===S.items.length-1?' now':''}"><b>${i.type==='leg'?'🚐 車移動':(i.svc==='w'?'⏳ ':'📍 ')+(i.memo||(i.svc==='w'?'待機':'立ち寄り'))+' <span class="badge b'+(i.svc==='w'?'w':i.svc)+'">'+(i.svc==='w'?'待機':i.svc===3?'③':'②')+'</span>'}</b><div class="t">${fmt(i.startMs)}〜${i.endMs?fmt(i.endMs):'進行中'}</div></div>`).join('');
+    renderNow();syncGPS();return;
+  }
+  stopGPS();
+  if(S.phase==='sum'){show('sum');
+    document.getElementById('exp-t-wrap').classList.toggle('hide',!S.sv[1]);
+    document.getElementById('exp-c-wrap').classList.toggle('hide',!S.sv[3]);
+    document.getElementById('exp-none').classList.toggle('hide',!!(S.sv[1]||S.sv[3]));
+    document.getElementById('undo-sum').classList.toggle('hide',!S.undo);
+    renderSum()}
+}
+function load_if_null(){}
+
+// ---- ③の料金（合算・15分単位切捨て・最低1時間・15分ごとに開始時刻の帯）
+function isHW(d){const w=d.getDay();if(w===0||w===6)return true;const k=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;return HOLIDAYS.includes(k)}
+function band(d){const md=(d.getMonth()+1)*100+d.getDate(),h=d.getHours()+d.getMinutes()/60,c=['day'];
+  if(md>=1230||md<=103)c.push('newyear');
+  if(h>=22||h<6)c.push('night');else{if(isHW(d))c.push('holiday');if((h>=6&&h<8)||(h>=18&&h<22))c.push('eve')}
+  let b='day';c.forEach(k=>{if(COMP_PCT[k]>COMP_PCT[b])b=k});return{key:b,pct:COMP_PCT[b]}}
+const unitPrice=(b,p)=>Math.ceil(b*(100+p)/1000)*10;
+function compSegs(){return S.items.filter(i=>i.type==='stop'&&i.svc===3).map(i=>({s:i.startMs,e:i.endMs||Date.now()}))}
+function wallAt(segs,off){let acc=0;for(const g of segs){const len=(g.e-g.s)/1000;if(off<acc+len)return new Date(g.s+(off-acc)*1000);acc+=len}
+  const last=segs.length?segs[segs.length-1].e:Date.now();return new Date(last+(off-acc)*1000)}
+function calc3(segs,kaigo){
+  const base=kaigo?FARE.base15Kaigo:FARE.base15;
+  if(!segs.length)return{units:0,total:0,groups:[],min:0,base};
+  const sec=segs.reduce((a,g)=>a+Math.floor((g.e-g.s)/1000),0),min=Math.floor(sec/60);
+  const units=Math.max(FARE.minUnits,Math.floor(min/FARE.unitMin));const map=new Map();let total=0;
+  for(let i=0;i<units;i++){const b=band(wallAt(segs,i*FARE.unitMin*60)),p=unitPrice(base,b.pct);total+=p;
+    const g=map.get(b.key)||{key:b.key,pct:b.pct,price:p,count:0};g.count++;map.set(b.key,g)}
+  return{units,total,groups:[...map.values()],min,base};
+}
+function renderSum(){
+  const st3=S.items.filter(i=>i.type==='stop'&&i.svc===3),st2=S.items.filter(i=>i.type==='stop'&&i.svc===2);
+  const c=calc3(compSegs(),S.kaigo);
+  const g=id=>parseInt(document.getElementById(id).value||'0',10)||0;
+  const expT=S.sv[1]?g('exp-t-amt'):0,expC=S.sv[3]?g('exp-c-amt'):0;
+  S.expense={t:{amount:expT,memo:document.getElementById('exp-t-memo').value},c:{amount:expC,memo:document.getElementById('exp-c-memo').value}};
+  const min2=st2.reduce((a,i)=>a+Math.floor((i.endMs-i.startMs)/60000),0);
+  const stopsCnt=S.items.filter(i=>i.type==='stop'&&i.svc!=='w').length;
+  const waitMin=S.items.filter(i=>i.svc==='w').reduce((a,i)=>a+Math.floor((i.endMs-i.startMs)/60000),0);
+  const waitFee=waitMin<=WAIT.thresh?0:Math.ceil((waitMin-WAIT.thresh)/10)*WAIT.unit;
+  let h=`<div class="lab">まとめ　${svcBadges(S.sv)}${S.sv[1]?`<span class="badge" style="background:#888">${S.oneway?'片道だけ':'往復'}</span>`:''}${S.kaigo?'<span class="badge" style="background:#c2410c">身体介護</span>':''}</div>`;
+  h+=`<div class="row"><span>お迎え〜終了</span><b>${fmt(S.startedMs)}〜${fmt(S.endMs)}</b></div>`;
+  let t1=0;
+  if(S.sv[1]){
+    const dist=legTotalM(),baseFare=calcFare(dist),night=S.opts.night,fare=night?Math.floor(baseFare*(1+FARE2.nightRate)):baseFare;
+    const pk=S.opts.pickup?FARE2.pickup:0,wh=S.opts.wheel?FARE2.wheelchair:0;
+    t1=fare+pk+wh+(S.oneway?0:waitFee);
+    h+=`<div class="row"><span>①走行距離（${S.items.filter(i=>i.type==='leg').length}区間の合計）</span><b>${(dist/1000).toFixed(3)} km</b></div>
+    <div class="row"><span>運賃（初乗り1回＋加算）</span><b>${baseFare.toLocaleString()}円</b></div>`;
+    if(night)h+=`<div class="row"><span>夜間割増（＋20%）</span><b>＋${(fare-baseFare).toLocaleString()}円</b></div>`;
+    if(pk)h+=`<div class="row"><span>迎車・回送</span><b>＋${pk}円</b></div>`;
+    if(wh)h+=`<div class="row"><span>車椅子</span><b>＋${wh}円</b></div>`;
+    if(!S.oneway)h+=`<div class="row"><span>待機（合計${waitMin}分）</span><b>＋${waitFee.toLocaleString()}円</b></div>`;
+    h+=`<div class="row"><span>明細1　福祉有償運送 ご利用料金</span><b style="color:var(--blue);font-size:18px">${t1.toLocaleString()}円</b></div>`;
+  }
+  let sup=null;
+  if(S.sv[2]){
+    const first=st2[0],zone=S.zone2||(first?autoZone(first.startMs):'day');S.zone2=zone;
+    const f=calcSupportFee(min2,zone,S.kaigo),user=Math.floor(f.total*(S.burden??10)/100);sup={f,user,city:f.total-user};
+    h+=`<div class="row"><span>②移動支援（立ち寄り合計）</span><b>${min2}分${min2<20?'（20分未満は0円）':''}</b></div>
+    <div class="row"><span>時間帯</span><select style="width:auto;font-size:14px;padding:6px" onchange="S.zone2=this.value;renderSum()"><option value="day"${zone==='day'?' selected':''}>日中</option><option value="eve"${zone==='eve'?' selected':''}>早朝・夜間（＋25%）</option><option value="night"${zone==='night'?' selected':''}>深夜（＋50%）</option></select></div>
+    <div class="row"><span>支援基本料＋時間帯加算</span><b>${f.base.toLocaleString()}＋${f.zoneAdd.toLocaleString()}円</b></div>
+    <div class="row"><span>支援合計（市への請求の元）</span><b>${f.total.toLocaleString()}円</b></div>
+    <div class="row"><span>明細7　利用者負担（${(S.burden??10)}%）</span><b style="color:var(--green);font-size:18px">${user.toLocaleString()}円</b></div>
+    <div class="row" style="font-size:13px"><span>市への請求（${100-(S.burden??10)}%）※CSVには載せない</span><b>${sup.city.toLocaleString()}円</b></div>`;
+  }
+  if(S.sv[3]){
+    h+=`<div class="row"><span>③立ち寄り合計</span><b>${c.min}分（${st3.length}か所）</b></div>
+    <div class="row"><span>計算単位（15分・切捨て）</span><b>${c.units}単位</b></div>`;
+    c.groups.forEach(g=>h+=`<div class="row" style="font-size:13px"><span>${COMP_LABEL[g.key]}${g.pct?'（+'+g.pct+'%）':''} ${g.price.toLocaleString()}円×${g.count}</span><b>${(g.price*g.count).toLocaleString()}円</b></div>`);
+    h+=`<div class="row"><span>③付き添い料金</span><b>${c.total.toLocaleString()}円</b></div>`;
+    if(expC>0)h+=`<div class="row"><span>③付き添いの実費${S.expense.c.memo?'（'+S.expense.c.memo+'）':''}</span><b>${expC.toLocaleString()}円</b></div>`;
+    h+=`<div class="row"><span>明細6　外出付き添い（代理受領分）</span><b style="color:var(--purple);font-size:18px">${(c.total+expC).toLocaleString()}円</b></div>`;
+  }
+  if(expT>0)h+=`<div class="row"><span>明細3　有料道路・駐車料金（実費）${S.expense.t.memo?'（'+S.expense.t.memo+'）':''}</span><b>${expT.toLocaleString()}円</b></div>`;
+  const grand=t1+expT+(sup?sup.user:0)+(S.sv[3]?c.total+expC:0);
+  h+=`<div class="row" style="border-top:2px solid var(--line);margin-top:6px"><span><b>お客様のお支払い合計</b></span><b style="font-size:20px">${grand.toLocaleString()}円</b></div>`;
+  const d1=S.sv[1]?{km:+(legTotalM()/1000).toFixed(3),legs:S.items.filter(i=>i.type==='leg').length,baseFare:calcFare(legTotalM()),night:!!S.opts.night,pickup:S.opts.pickup?FARE2.pickup:0,wheel:S.opts.wheel?FARE2.wheelchair:0,waitMin:S.oneway?0:waitMin,waitFee:S.oneway?0:waitFee}:null;
+  if(d1){d1.fare=d1.night?Math.floor(d1.baseFare*(1+FARE2.nightRate)):d1.baseFare;d1.nightAdd=d1.fare-d1.baseFare}
+  S.calc={t1,d1,expT,expTMemo:S.expense.t.memo,sup:sup&&{min:min2,zone:S.zone2,base:sup.f.base,zoneAdd:sup.f.zoneAdd,total:sup.f.total,user:sup.user,city:sup.city,burden:(S.burden??10)},c3:S.sv[3]?c.total:0,c3d:S.sv[3]?{min:c.min,units:c.units,base15:c.groups.length?c.groups[0].price:0,breakdown:c.groups.map(g=>`${COMP_LABEL[g.key]}${g.price}x${g.count}`).join(' / ')}:null,expC,expCMemo:S.expense.c.memo,stops:stopsCnt,grand};
+  if(S.sv[2]||S.sv[3])h+=`<div class="row"><span>請求書の備考</span><b>立ち寄り${stopsCnt}か所</b></div>`;
+  document.getElementById('sum-card').innerHTML=h;
+  document.getElementById('audit').innerHTML=S.audit.length?S.audit.map(a=>`${a.at}　${a.who}：${a.what} ${a.from}→${a.to}（${a.reason}）`).join('<br>'):'修正なし';
+  S.calc3=c;save();
+}
+// ---- 保存（スプレッドシート「記録v2」シートへ。送れなかった分は端末に残して再送）
+const OUTBOX='tomonari_v2_outbox';
+function outboxGet(){try{return JSON.parse(localStorage.getItem(OUTBOX)||'[]')}catch(e){return[]}}
+function outboxSet(a){try{localStorage.setItem(OUTBOX,JSON.stringify(a))}catch(e){}}
+function ymd(ms){const d=new Date(ms);return d.getFullYear()+'/'+String(d.getMonth()+1).padStart(2,'0')+'/'+String(d.getDate()).padStart(2,'0')}
+function ym(ms){const d=new Date(ms);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')}
+function svcNames(){return [S.sv[1]&&'①福祉有償運送',S.sv[2]&&'②移動支援',S.sv[3]&&'③外出付き添い'].filter(Boolean).join('+')}
+function memberInfo(){return MEMBERS.find(x=>x.name===S.member)||{}}
+function baseRec(kind){
+  const m=memberInfo();
+  return{action:'saveRecordV2',tripId:S.tripId||(S.tripId='t'+Date.now().toString(36)+Math.random().toString(36).slice(2,6)),kind,
+    recordedAt:fmt(Date.now()),recordedDate:ymd(S.pickupMs),month:ym(S.pickupMs),driver:S.driver,member:S.member,memberNo:m.no||'',
+    services:svcNames(),oneway:S.sv[1]?(S.oneway?'片道だけ':'往復'):'',kaigo:S.kaigo?'あり':''}
+}
+function buildUseRecord(){
+  const k=S.calc,r=baseRec('利用'),d1=k.d1||{},sp=k.sup||{},c3=k.c3d||{};
+  const stops=S.items.filter(i=>i.type==='stop'&&i.svc!=='w');
+  const ippan=(k.t1||0)+(k.expT||0);                       // 一般社団法人分（①＋運送の実費）
+  const kabu=(sp.user||0)+(k.c3||0)+(k.expC||0);           // 株式会社分（②利用者負担＋③＋付き添いの実費）
+  Object.assign(r,{startTime:fmt(S.startedMs),endTime:fmt(S.endMs),
+    km:d1.km??'',legs:d1.legs??'',baseFare:d1.baseFare??'',nightAdd:d1.nightAdd??'',pickupFee:d1.pickup??'',wheelFee:d1.wheel??'',waitMin:d1.waitMin??'',waitFee:d1.waitFee??'',fare1Total:S.sv[1]?k.t1:'',
+    expT:k.expT||0,expTMemo:k.expTMemo||'',
+    min2:sp.min??'',zone2:sp.zone??'',base2:sp.base??'',zoneAdd2:sp.zoneAdd??'',total2:sp.total??'',user2:sp.user??'',city2:sp.city??'',burden:sp.burden??'',
+    min3:c3.min??'',units3:c3.units??'',base3:c3.base15??'',breakdown3:c3.breakdown??'',total3:S.sv[3]?k.c3:'',expC:k.expC||0,expCMemo:k.expCMemo||'',
+    stops:k.stops||0,stopMemos:stops.map(i=>i.memo||'').filter(Boolean).join(' / '),
+    ippanTotal:ippan,kabuTotal:kabu,grand:k.grand,
+    audit:S.audit.map(a=>`${a.at} ${a.who}:${a.what} ${a.from}→${a.to}(${a.reason})`).join(' || ')});
+  return r;
+}
+async function sendRecord(rec){
+  const res=await fetch(GAS_URL+'?data='+encodeURIComponent(JSON.stringify(rec)));
+  const j=await res.json();if(j.result!=='ok')throw new Error(j.error||'save error');return j;
+}
+async function flushOutbox(){
+  let q=outboxGet();if(!q.length)return 0;const rest=[];
+  for(const r of q){try{await sendRecord(r)}catch(e){rest.push(r)}}
+  outboxSet(rest);return q.length-rest.length;
+}
+async function finish(){
+  if(finish.busy)return;finish.busy=true;
+  const btn=document.querySelector('#sum-card ~ .btn.green, button[onclick="finish()"]');if(btn){btn.disabled=true;btn.textContent='送信中…'}
+  const rec=buildUseRecord();
+  try{await sendRecord(rec);alert('スプレッドシートに記録しました');}
+  catch(e){const q=outboxGet();q.push(rec);outboxSet(q);alert('通信できなかったため、この端末に一時保存しました。電波のよい所で次にアプリを開くと自動で再送します。\n（'+S.member+'　'+rec.recordedDate+'）');}
+  S=null;save();finish.busy=false;render();updateOutboxNote();
+}
+function updateOutboxNote(){const n=outboxGet().length,e=document.getElementById('outbox-note');if(e)e.textContent=n?`⚠ 未送信の記録が${n}件あります（自動で再送します）`:''}
+
+// ---- 開始時刻の修正（回転式の時刻入力＋理由＋履歴）
+function openTimeEdit(kind,ix){
+  editTarget={kind,ix};
+  const ms=kind==='pickup'?S.pickupMs:S.items[ix].startMs;
+  document.getElementById('m-title').textContent=kind==='pickup'?'お迎え時刻を直す':'開始時刻を直す';
+  document.getElementById('m-time').value=fmt(ms);document.getElementById('m-reason').value='';
+  document.getElementById('m-edit').classList.add('show');
+}
+function closeM(){document.getElementById('m-edit').classList.remove('show')}
+function saveTimeEdit(){
+  const r=document.getElementById('m-reason').value;if(!r){alert('理由を選んでください');return}
+  const v=document.getElementById('m-time').value;const base=editTarget.kind==='pickup'?S.pickupMs:S.items[editTarget.ix].startMs;
+  const d=new Date(base);const [h,m]=v.split(':').map(Number);d.setHours(h,m,0,0);const nm=d.getTime();
+  if(editTarget.kind==='item'){
+    if(nm>Date.now()){alert('これから先の時刻にはできません。');return}
+    if(editTarget.ix>0&&nm<=S.items[editTarget.ix-1].startMs){alert('ひとつ前の開始時刻より前にはできません。');return}
+  }
+  const diff=Math.abs(nm-base)/60000;
+  if(diff>=60&&!confirm(`⚠ いつもと違う修正です\n\n${fmt(base)} → ${fmt(nm)}（${Math.round(diff)}分の差）\nこのまま修正しますか？`))return;
+  S.audit.push({who:S.driver,at:fmt(Date.now()),what:editTarget.kind==='pickup'?'お迎え時刻':'開始時刻',from:fmt(base),to:fmt(nm),reason:r});
+  if(editTarget.kind==='pickup')S.pickupMs=nm;else{
+    const ix=editTarget.ix;S.items[ix].startMs=nm;if(ix>0)S.items[ix-1].endMs=nm;if(ix===0)S.startedMs=nm;}
+  save();closeM();render();
+}
+document.getElementById('member').addEventListener('change',onMemberChange);
+load();render();setInterval(tick,1000);tick();loadLists();updateOutboxNote();
+</script></body></html>
