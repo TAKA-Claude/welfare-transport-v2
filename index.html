@@ -172,22 +172,35 @@ function autoZone(ms){const h=new Date(ms).getHours()+new Date(ms).getMinutes()/
 let geoId=null,lastPos=null,gpsMsg='GPS取得中...';
 function hav(a,b){const R=6371000,dL=(b.latitude-a.latitude)*Math.PI/180,dN=(b.longitude-a.longitude)*Math.PI/180;
   const x=Math.sin(dL/2)**2+Math.cos(a.latitude*Math.PI/180)*Math.cos(b.latitude*Math.PI/180)*Math.sin(dN/2)**2;return R*2*Math.atan2(Math.sqrt(x),Math.sqrt(1-x))}
+const SPD_COUNT=10/3.6,SPD_DETECT=15/3.6; // 数える速さ（時速10km）／走行検知の速さ（時速15km）
+let fastN=0,fastSince=0;
 function startGPS(){
-  if(geoId!==null)return;lastPos=null;
+  if(geoId!==null)return;lastPos=null;fastN=0;
   if(!navigator.geolocation){gpsMsg='GPS非対応';return}
   geoId=navigator.geolocation.watchPosition(pos=>{
     gpsMsg=`GPS受信中 (±${Math.round(pos.coords.accuracy)}m)`;
-    const c=S&&S.items&&cur();if(!c||c.type!=='leg'||S.phase!=='run')return;
-    if(pos.coords.accuracy<100){
-      if(lastPos){const d=hav(lastPos,pos.coords);if(d>3){c.distM=(c.distM||0)+d}
-        if((c.distM||0)-(c.lastRec||0)>=200||!(c.coords||[]).length){(c.coords=c.coords||[]).push([+pos.coords.latitude.toFixed(5),+pos.coords.longitude.toFixed(5)]);c.lastRec=c.distM}}
-      else{(c.coords=c.coords||[]).push([+pos.coords.latitude.toFixed(5),+pos.coords.longitude.toFixed(5)]);c.lastRec=0}
-      lastPos={latitude:pos.coords.latitude,longitude:pos.coords.longitude};save()}
+    const c=S&&S.items&&S.items.length?cur():null;if(!c||S.phase!=='run'||!S.sv[1])return;
+    if(pos.coords.accuracy>=100)return;
+    const ts=pos.timestamp||Date.now(),here={latitude:pos.coords.latitude,longitude:pos.coords.longitude,ts};
+    if(lastPos){
+      const d=hav(lastPos,here),dt=Math.max(1,(ts-lastPos.ts)/1000),v=d/dt;
+      if(c.type==='leg'){ // 車で移動中：現行どおり（3m以上の移動を数える）
+        if(d>3)c.distM=(c.distM||0)+d;
+        if((c.distM||0)-(c.lastRec||0)>=200||!(c.coords||[]).length){(c.coords=c.coords||[]).push([+here.latitude.toFixed(5),+here.longitude.toFixed(5)]);c.lastRec=c.distM}
+      }else{ // 立ち寄り中・出発待ち：車の速さのときだけ数える（歩きは数えない）
+        if(v>=SPD_COUNT&&d>3)c.distM=(c.distM||0)+d;
+        if(v>=SPD_DETECT){if(!fastN)fastSince=lastPos.ts;fastN++;
+          if(fastN>=3&&!S.moveDetect&&Date.now()>(S.moveSnooze||0)){S.moveDetect={sinceMs:fastSince};renderNow()}}
+        else fastN=0;
+      }
+    }else if(c.type==='leg'){(c.coords=c.coords||[]).push([+here.latitude.toFixed(5),+here.longitude.toFixed(5)]);c.lastRec=0}
+    lastPos=here;save();
   },()=>{gpsMsg='GPS取得失敗'},{enableHighAccuracy:true,maximumAge:1000,timeout:10000});
 }
 function stopGPS(){if(geoId!==null){navigator.geolocation.clearWatch(geoId);geoId=null}lastPos=null}
-function syncGPS(){const c=S&&S.items&&S.items.length?cur():null;if(S&&S.phase==='run'&&c&&c.type==='leg')startGPS();else stopGPS()}
-function legTotalM(){return S.items.filter(i=>i.type==='leg').reduce((a,i)=>a+(i.distM||0),0)}
+function syncGPS(){if(S&&S.phase==='run'&&S.sv&&S.sv[1])startGPS();else stopGPS()}
+function legTotalM(){return S.items.reduce((a,i)=>a+(i.distM||0),0)}
+function offLegM(){return S.items.filter(i=>i.type!=='leg').reduce((a,i)=>a+(i.distM||0),0)}
 function nightNow(){const h=new Date().getHours();return h>=22||h<5}
 const COMP_PCT={day:0,holiday:20,eve:25,night:50,newyear:50};
 const COMP_LABEL={day:'平日日中',holiday:'土日祝',eve:'早朝・夜間',night:'深夜',newyear:'年末年始'};
@@ -299,6 +312,7 @@ function guardAction(name,isEnd){
     if((S.sv[2]||S.sv[3])&&stops===0)w.push('立ち寄り先が1か所も記録されていません。');
     if((Date.now()-S.startedMs)<5*60000)w.push('開始してから5分もたっていません。');
     if(c.type==='stop'&&sec<60)w.push('今の立ち寄りは1分未満です。');
+    if(S.sv[1]&&offLegM()>300)w.push(`「出発」を押さずに走った距離が約${(offLegM()/1000).toFixed(1)}kmあります（運賃には含めています）。`);
   }
   if(!w.length)return true;
   const m=`⚠ いつもと違う操作です（${name}）\n\n`+w.join('\n')+'\n\nこのまま進めますか？';
@@ -325,6 +339,18 @@ function depart(){ // 立ち寄り→車
   if(!guardAction('出発'))return;snap('出発');
   const ms=Date.now();closeCur(ms);S.items.push({type:'leg',startMs:ms,endMs:null,memo:'',distM:0});save();render();
 }
+function endStop(){ // ③の立ち寄りを終了（ここで③の時間は止まる）→ 出発待ち
+  if(!guardAction('立ち寄り終了'))return;snap('立ち寄り終了');
+  const ms=Date.now();closeCur(ms);S.items.push({type:'gap',startMs:ms,endMs:null,memo:'',distM:0});S.moveDetect=null;save();render();
+}
+function acceptMove(){ // 走行を検知→「出発にする」：検知した時刻から車移動にする
+  const d=S.moveDetect;if(!d)return;const c=cur();snap('走行の検知から出発');
+  const ms=Math.max(c.startMs+1000,Math.min(d.sinceMs,Date.now()));
+  closeCur(ms);S.items.push({type:'leg',startMs:ms,endMs:null,memo:'',distM:0});
+  S.audit.push({who:S.driver,at:fmt(Date.now()),what:'走行検知から出発',from:'',to:fmt(ms),reason:'GPSで走行を検知'});
+  S.moveDetect=null;save();render();
+}
+function dismissMove(){S.moveDetect=null;S.moveSnooze=Date.now()+10*60000;save();renderNow()}
 function nextStop(){ // ①なしで次の立ち寄り先へ
   if(!guardAction('次の立ち寄り先へ'))return;snap('次の立ち寄り先へ');
   const ms=Date.now();closeCur(ms);
@@ -336,11 +362,12 @@ function endTrip(){if(!guardAction('終了',true))return;snap('終了');closeCur
 function renderNow(){
   const c=cur();if(!c)return;const sec=Math.floor((Date.now()-c.startMs)/1000);
   const isLeg=c.type==='leg';
-  const title=isLeg?'🚐 車で移動中（①福祉有償運送）':`${c.svc==='w'?'⏳ 待機中':'📍 立ち寄り中'}：${c.memo||'（メモなし）'}　<span class="badge b${c.svc==='w'?'w':c.svc}">${c.svc==='w'?'①待機':c.svc===3?'③自費':'②移動支援'}</span>`;
+  const isGap=c.type==='gap';
+  const title=isLeg?'🚐 車で移動中（①福祉有償運送）':isGap?'🚶 自費の立ち寄りを終了しました（出発待ち）':`${c.svc==='w'?'⏳ 待機中':'📍 立ち寄り中'}：${c.memo||'（メモなし）'}　<span class="badge b${c.svc==='w'?'w':c.svc}">${c.svc==='w'?'①待機':c.svc===3?'③自費':'②移動支援'}</span>`;
   const st=S.items.filter(i=>i.type==='stop'&&i.svc===3);
   const tot3=st.reduce((a,i)=>a+Math.floor(((i.endMs||Date.now())-i.startMs)/1000),0);
-  document.getElementById('now-card').innerHTML=`<div class="lab">いま</div><div style="font-weight:800;margin-bottom:6px">${title}</div>
-   <div class="big">${mmss(sec)}</div>${sec>3*3600?`<div class="hint" style="color:var(--red);font-weight:800">⚠ 3時間を超えています。終了や出発の押し忘れではありませんか？</div>`:''}${isLeg?`<div class="hint"><b>${((c.distM||0)/1000).toFixed(3)} km</b>（全区間 ${(legTotalM()/1000).toFixed(3)} km → 運賃 ${calcFare(legTotalM()).toLocaleString()}円）<br>${gpsMsg}</div>`:''}${S.opts&&S.opts.night?`<div class="hint" style="color:#7c3aed;font-weight:800">🌙 夜間割増（＋20%）が入っています</div>`:''}<div class="hint">${fmt(c.startMs)} から　<a href="#" onclick="openTimeEdit('item',${S.items.length-1});return false">開始時刻を直す</a></div>
+  document.getElementById('now-card').innerHTML=`<div class="lab">いま</div><div style="font-weight:800;margin-bottom:6px">${title}</div>${(S.moveDetect&&!isLeg)?`<div class="hint" style="background:#fff4d6;border:2px solid #e0a800;border-radius:12px;padding:10px;color:#7a5a00;font-weight:800">🚐 ${fmt(S.moveDetect.sinceMs)} ごろから車の速さで走っています。${isGap?'':'立ち寄りを終了して、'}出発にしますか？<br><button class="btn" style="margin-top:8px" onclick="acceptMove()">出発にする（${fmt(S.moveDetect.sinceMs)}から）</button><button class="btn ghost" style="margin-top:6px" onclick="dismissMove()">まだ走っていない（10分間表示しない）</button></div>`:''}
+   <div class="big">${mmss(sec)}</div>${sec>3*3600?`<div class="hint" style="color:var(--red);font-weight:800">⚠ 3時間を超えています。終了や出発の押し忘れではありませんか？</div>`:''}${(isLeg||(S.sv[1]&&legTotalM()>0))?`<div class="hint"><b>${((c.distM||0)/1000).toFixed(3)} km</b>（全区間 ${(legTotalM()/1000).toFixed(3)} km → 運賃 ${calcFare(legTotalM()).toLocaleString()}円）<br>${gpsMsg}</div>`:''}${S.opts&&S.opts.night?`<div class="hint" style="color:#7c3aed;font-weight:800">🌙 夜間割増（＋20%）が入っています</div>`:''}<div class="hint">${fmt(c.startMs)} から　<a href="#" onclick="openTimeEdit('item',${S.items.length-1});return false">開始時刻を直す</a></div>
    ${c.svc==='w'?`<div class="hint" style="color:var(--gold);font-weight:800">待機：${Math.floor(sec/60)}分（10分までは無料、超えた分は10分ごとに250円）</div>`:''}${S.sv[3]?`<div class="hint" style="color:var(--purple);font-weight:800">③ 合計 ${Math.floor(tot3/60)}分（立ち寄り${st.length}か所）</div>`:''}`;
 }
 function render(){
@@ -355,9 +382,18 @@ function render(){
     const c=cur();let h='';
     const hasMain=S.sv[2]||S.sv[3],canWait=S.sv[1]&&!S.oneway;
     if(c.type==='leg'){
-      if(hasMain)h+=`<button class="btn purple" onclick="arrive('main')">📍 到着（${S.sv[3]?'③付き添い':'②移動支援'}を開始）</button>`;
+      if(hasMain)h+=`<button class="btn purple" onclick="arrive('main')">📍 ${S.sv[3]?'到着・自費の立ち寄りを開始':'到着（②移動支援を開始）'}</button>`;
       if(canWait)h+=`<button class="btn" style="background:var(--gold)" onclick="arrive('w')">⏳ 到着（車で待機する）</button>`;
       if(S.items.length>1||!hasMain)h+=`<button class="btn ${hasMain?'':'green'}" onclick="endTrip()">🏠 ${S.oneway?(hasMain?'ここで終了（片道）':'到着・終了（片道）'):'帰宅・終了'}</button>`;
+    }
+    else if(c.type==='gap'){
+      if(S.sv[1])h+=`<button class="btn" onclick="depart()">🚐 出発（車で次へ）</button>`;
+      else h+=`<button class="btn purple" onclick="nextStop()">📍 次の自費の立ち寄りを開始</button>`;
+      h+=`<button class="btn green" onclick="endTrip()">🏠 ${S.sv[1]?(S.oneway?'ここで終了（片道）':'帰宅・終了'):'終了（お送りして完了）'}</button>`;
+    }
+    else if(c.svc===3){
+      h+=`<button class="btn purple" onclick="endStop()">✅ 自費の立ち寄りを終了</button>`;
+      h+=`<button class="btn ghost" style="border-color:#8a94a6;color:#6b7689" onclick="endTrip()">🏠 ${S.sv[1]?(S.oneway?'ここで終了（片道）':'帰宅・終了'):'終了'}（終了ボタンを押し忘れたとき）</button>`;
     }
     else{
       if(S.sv[1])h+=`<button class="btn" onclick="depart()">🚐 出発（車で次へ）</button>`;
@@ -367,7 +403,7 @@ function render(){
     if(S.undo)h+=`<button class="btn ghost" style="border-color:#8a94a6;color:#6b7689" onclick="undoLast()">↩ 直前の操作を元に戻す（${S.undo.label}）</button>`;
     document.getElementById('run-btns').innerHTML=h;
     document.getElementById('memo').parentElement.classList.toggle('hide',!(S.sv[2]||S.sv[3]));
-    document.getElementById('tl').innerHTML=S.items.map((i,ix)=>`<div class="it ${i.type}${ix===S.items.length-1?' now':''}"><b>${i.type==='leg'?'🚐 車移動':(i.svc==='w'?'⏳ ':'📍 ')+(i.memo||(i.svc==='w'?'待機':'立ち寄り'))+' <span class="badge b'+(i.svc==='w'?'w':i.svc)+'">'+(i.svc==='w'?'待機':i.svc===3?'③':'②')+'</span>'}</b><div class="t">${fmt(i.startMs)}〜${i.endMs?fmt(i.endMs):'進行中'}</div></div>`).join('');
+    document.getElementById('tl').innerHTML=S.items.map((i,ix)=>`<div class="it ${i.type}${ix===S.items.length-1?' now':''}"><b>${i.type==='gap'?'🚶 出発待ち':i.type==='leg'?'🚐 車移動':(i.svc==='w'?'⏳ ':'📍 ')+(i.memo||(i.svc==='w'?'待機':'立ち寄り'))+' <span class="badge b'+(i.svc==='w'?'w':i.svc)+'">'+(i.svc==='w'?'待機':i.svc===3?'③':'②')+'</span>'}</b><div class="t">${fmt(i.startMs)}〜${i.endMs?fmt(i.endMs):'進行中'}</div></div>`).join('');
     renderNow();syncGPS();return;
   }
   stopGPS();
