@@ -46,6 +46,13 @@ input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing
 .sync-dot{width:7px;height:7px;border-radius:50%;background:#9aa4b5;transition:background .4s}
 .sync-badge.checking .sync-dot{background:var(--gold);animation:blink 1s infinite}.sync-badge.ok .sync-dot{background:#3be39a;animation:blink 2s infinite}.sync-badge.error .sync-dot{background:#ff8a8a}
 @keyframes blink{0%,100%{opacity:1}50%{opacity:.35}}
+
+#dlg{position:fixed;inset:0;background:rgba(15,23,42,.55);display:none;align-items:center;justify-content:center;z-index:9999;padding:20px}
+#dlg.show{display:flex}
+#dlg .box{background:#fff;border-radius:18px;max-width:420px;width:100%;padding:20px;box-shadow:0 10px 40px rgba(0,0,0,.35)}
+#dlg .msg{white-space:pre-wrap;font-size:16px;line-height:1.6;color:#1a2332;margin-bottom:16px;max-height:55vh;overflow:auto}
+#dlg .row2{display:flex;gap:10px}#dlg .row2 button{flex:1;padding:14px;border-radius:12px;font-size:16px;font-weight:800;border:2px solid #cbd5e1;background:#fff;color:#334155}
+#dlg .row2 button.ok{background:#2563eb;border-color:#2563eb;color:#fff}
 </style></head><body>
 <header><span>🚐 ともなり メーター v2<br><small id="hd-sub">プロトタイプ</small></span><span class="sync-badge checking" id="sync-badge" onclick="showSyncErr()"><span class="sync-dot"></span><span id="sync-label">連動確認中</span></span></header>
 <div id="outbox-note" style="color:#c2410c;font-size:13px;font-weight:700;padding:4px 14px"></div>
@@ -136,8 +143,29 @@ input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing
 <script>
 const KEY='tomonari_v2_trip';
 const GAS_URL='https://script.google.com/macros/s/AKfycbxG7_NC7SdwyvrVe8OBGRy7aKKemRdql-29yiHz_40_FVBNj9PgB8xgZuvZBPK0G6PZeg/exec';
+
+// ---- 画面内のダイアログ（確認／お知らせ）。押した結果は Promise で返る
+let dlgQueue=Promise.resolve();
+function askConfirm(msg,okLabel,cancelLabel){
+  return dlgQueue=dlgQueue.then(()=>new Promise(res=>{
+    const d=document.getElementById('dlg');document.getElementById('dlg-msg').textContent=msg;
+    const b=document.getElementById('dlg-btns');b.innerHTML='';
+    const done=v=>{d.classList.remove('show');res(v)};
+    const c=document.createElement('button');c.textContent=cancelLabel||'やめる';c.id='dlg-cancel';c.onclick=()=>done(false);
+    const o=document.createElement('button');o.textContent=okLabel||'続ける';o.className='ok';o.id='dlg-ok';o.onclick=()=>done(true);
+    b.appendChild(c);b.appendChild(o);d.classList.add('show');
+  }));
+}
+function askAlert(msg){
+  return dlgQueue=dlgQueue.then(()=>new Promise(res=>{
+    const d=document.getElementById('dlg');document.getElementById('dlg-msg').textContent=msg;
+    const b=document.getElementById('dlg-btns');b.innerHTML='';
+    const o=document.createElement('button');o.textContent='OK';o.className='ok';o.id='dlg-ok';o.onclick=()=>{d.classList.remove('show');res(true)};
+    b.appendChild(o);d.classList.add('show');
+  }));
+}
 let MEMBERS=[];
-function showSyncErr(){alert('連携の状態：'+(document.getElementById('sync-label').textContent)+'\n接続先：'+GAS_URL.slice(0,60)+'…\n画面の場所：'+location.protocol+'//'+(location.host||'(ファイル)')+'\nエラー内容：'+(window.__syncErr||'なし'))}
+function showSyncErr(){askAlert('連携の状態：'+(document.getElementById('sync-label').textContent)+'\n接続先：'+GAS_URL.slice(0,60)+'…\n画面の場所：'+location.protocol+'//'+(location.host||'(ファイル)')+'\nエラー内容：'+(window.__syncErr||'なし'))}
 function setSync(type,label){const b=document.getElementById('sync-badge');b.className='sync-badge '+type;document.getElementById('sync-label').textContent=label}
 async function loadLists(){
   setSync('checking','連動確認中');
@@ -233,7 +261,7 @@ function svcBadges(sv){return [1,2,3].filter(i=>sv[i]).map(i=>`<span class="badg
 // ---- 予約→自動スタート
 function pickupMs(hhmm){const [h,m]=hhmm.split(':').map(Number);const d=new Date();d.setHours(h,m,0,0);return d.getTime()}
 function reserve(){
-  if(!sel[1]&&!sel[2]&&!sel[3]){alert('サービスを選んでください');return}
+  if(!sel[1]&&!sel[2]&&!sel[3]){askAlert('サービスを選んでください');return}
   S={phase:'wait',driver:document.getElementById('driver').value,member:document.getElementById('member').value,
      sv:{...sel},oneway:onewayMode,kaigo:(sel[2]||sel[3])&&document.getElementById('kaigo').checked,plannedMin:parseInt(document.getElementById('planned').value,10),opts:{pickup:sel[1]&&document.getElementById('opt-pickup').checked,wheel:sel[1]&&document.getElementById('opt-wheel').checked,night:false},burden:(()=>{const b=(MEMBERS.find(x=>x.name===document.getElementById('member').value)||{}).burden;return (typeof b==='number')?b:10})(),
      pickupMs:pickupMs(document.getElementById('pickup').value),startedMs:null,autoStarted:false,items:[],audit:[],expense:{amount:0,memo:''},endMs:null};
@@ -245,10 +273,10 @@ function startAt(ms,auto){
   S.items=[S.sv[1]?{type:'leg',startMs:ms,endMs:null,memo:'お迎え→',distM:0}:{type:'stop',svc:S.sv[3]?3:2,startMs:ms,endMs:null,memo:''}];
   save();render();
 }
-function startNow(){
+async function startNow(){
   const early=Math.max(0,Math.round((S.pickupMs-Date.now())/60000));
   const msg=early>0?`予定（${fmt(S.pickupMs)}）より${early}分早いですが、今（${fmt(Date.now())}）から開始します。\nよろしいですか？`:`今（${fmt(Date.now())}）から開始します。\nよろしいですか？`;
-  if(!confirm(msg))return;
+  if(!await askConfirm(msg,'今すぐ開始する','やめる'))return;
   if(early>0)S.audit.push({who:S.driver,at:fmt(Date.now()),what:'開始（今すぐ）',from:fmt(S.pickupMs),to:fmt(Date.now()),reason:'予定より早く開始'});
   startAt(Date.now(),false);
 }
@@ -274,10 +302,10 @@ function cancelCalc(){
 function calcCancel(){const r=cancelCalc();document.getElementById('c-result').innerHTML=r.rows.join('')+(r.waive?`<div class="hint">免除：${document.getElementById('c-reason').value||'理由を選んでください'}</div>`:'')}
 function confirmCancel(){
   const r=cancelCalc();
-  if(r.waive&&!document.getElementById('c-reason').value){alert('免除するときは理由を選んでください');return}
-  if(r.waive&&document.getElementById('c-reason').value.startsWith('その他')&&!document.getElementById('c-memo').value.trim()){alert('「その他やむを得ない事情」のときはメモを入れてください');return}
+  if(r.waive&&!document.getElementById('c-reason').value){askAlert('免除するときは理由を選んでください');return}
+  if(r.waive&&document.getElementById('c-reason').value.startsWith('その他')&&!document.getElementById('c-memo').value.trim()){askAlert('「その他やむを得ない事情」のときはメモを入れてください');return}
   saveCancel(r);
-  alert('取消を記録しました\n明細2：'+r.csvT+'円　明細8：'+(r.csvC+(r.bill2?r.fee2:0))+'円'+(S.sv[2]?'\n②移動支援：予定自己負担'+r.plan2+'円／取消料'+r.fee2+'円（'+(r.bill2?'請求する':'記録のみ・請求しない')+'）':'')+(r.waive?'\n免除：'+document.getElementById('c-reason').value:''));
+  askAlert('取消を記録しました\n明細2：'+r.csvT+'円　明細8：'+(r.csvC+(r.bill2?r.fee2:0))+'円'+(S.sv[2]?'\n②移動支援：予定自己負担'+r.plan2+'円／取消料'+r.fee2+'円（'+(r.bill2?'請求する':'記録のみ・請求しない')+'）':'')+(r.waive?'\n免除：'+document.getElementById('c-reason').value:''));
   S=null;save();render();
 }
 function cancelAll(){openCancel()}
@@ -304,7 +332,7 @@ function cur(){return S.items[S.items.length-1]}
 function snap(label){S.undo={label,at:Date.now(),items:JSON.parse(JSON.stringify(S.items)),phase:S.phase,endMs:S.endMs}}
 function warnLog(msg){S.audit.push({who:S.driver,at:fmt(Date.now()),what:'警告を確認して続行',from:'',to:'',reason:msg.split('\n')[0]})}
 // いつもと違う押し方のとき警告を出す。続けるなら true
-function guardAction(name,isEnd){
+async function guardAction(name,isEnd){
   const c=cur(),sec=Math.floor((Date.now()-c.startMs)/1000),w=[];
   if(sec<30)w.push(`前の操作からまだ${sec}秒です。押し間違いではありませんか？`);
   if(isEnd){
@@ -316,32 +344,32 @@ function guardAction(name,isEnd){
   }
   if(!w.length)return true;
   const m=`⚠ いつもと違う操作です（${name}）\n\n`+w.join('\n')+'\n\nこのまま進めますか？';
-  if(!confirm(m))return false;
+  if(!await askConfirm(m,'このまま進める','やめる'))return false;
   warnLog(w[0]);return true;
 }
-function undoLast(){
+async function undoLast(){
   if(!S.undo)return;
   const u=S.undo,ago=Math.round((Date.now()-u.at)/1000);
   const m=`⚠ 元に戻します\n\n直前の操作「${u.label}」（${fmt(u.at)}、${ago}秒前）を取り消し、その時刻の記録を消します。\n進行中の時間は、前の状態から続けて数えます。\n\nよろしいですか？`;
-  if(!confirm(m))return;
+  if(!await askConfirm(m,'元に戻す','やめる'))return;
   S.items=u.items;S.phase=u.phase==='sum'?'run':u.phase;S.endMs=null;
   S.audit.push({who:S.driver,at:fmt(Date.now()),what:'元に戻す',from:u.label,to:'',reason:'押し間違い'});
   S.undo=null;save();render();
 }
 function closeCur(ms){const c=cur();if(c&&c.endMs==null)c.endMs=ms}
-function arrive(kind){ // 車→立ち寄り（kind: 'main'=②/③、'w'=①の待機）
-  if(!guardAction('到着'))return;snap(kind==='w'?'到着（待機）':'到着');
-  const ms=Date.now();closeCur(ms);
+async function arrive(kind){const T=Date.now(); // 車→立ち寄り（kind: 'main'=②/③、'w'=①の待機）
+  if(!await guardAction('到着'))return;snap(kind==='w'?'到着（待機）':'到着');
+  const ms=T;closeCur(ms);
   S.items.push({type:'stop',svc:kind==='w'?'w':(S.sv[3]?3:2),startMs:ms,endMs:null,memo:document.getElementById('memo').value.trim()});
   document.getElementById('memo').value='';save();render();
 }
-function depart(){ // 立ち寄り→車
-  if(!guardAction('出発'))return;snap('出発');
-  const ms=Date.now();closeCur(ms);S.items.push({type:'leg',startMs:ms,endMs:null,memo:'',distM:0});save();render();
+async function depart(){const T=Date.now(); // 立ち寄り→車
+  if(!await guardAction('出発'))return;snap('出発');
+  const ms=T;closeCur(ms);S.items.push({type:'leg',startMs:ms,endMs:null,memo:'',distM:0});save();render();
 }
-function endStop(){ // ③の立ち寄りを終了（ここで③の時間は止まる）→ 出発待ち
-  if(!guardAction('立ち寄り終了'))return;snap('立ち寄り終了');
-  const ms=Date.now();closeCur(ms);S.items.push({type:'gap',startMs:ms,endMs:null,memo:'',distM:0});S.moveDetect=null;save();render();
+async function endStop(){const T=Date.now(); // ③の立ち寄りを終了（ここで③の時間は止まる）→ 出発待ち
+  if(!await guardAction('立ち寄り終了'))return;snap('立ち寄り終了');
+  const ms=T;closeCur(ms);S.items.push({type:'gap',startMs:ms,endMs:null,memo:'',distM:0});S.moveDetect=null;save();render();
 }
 function acceptMove(){ // 走行を検知→「出発にする」：検知した時刻から車移動にする
   const d=S.moveDetect;if(!d)return;const c=cur();snap('走行の検知から出発');
@@ -351,13 +379,13 @@ function acceptMove(){ // 走行を検知→「出発にする」：検知した
   S.moveDetect=null;save();render();
 }
 function dismissMove(){S.moveDetect=null;S.moveSnooze=Date.now()+10*60000;save();renderNow()}
-function nextStop(){ // ①なしで次の立ち寄り先へ
-  if(!guardAction('次の立ち寄り先へ'))return;snap('次の立ち寄り先へ');
-  const ms=Date.now();closeCur(ms);
+async function nextStop(){const T=Date.now(); // ①なしで次の立ち寄り先へ
+  if(!await guardAction('次の立ち寄り先へ'))return;snap('次の立ち寄り先へ');
+  const ms=T;closeCur(ms);
   S.items.push({type:'stop',svc:S.sv[3]?3:2,startMs:ms,endMs:null,memo:document.getElementById('memo').value.trim()});
   document.getElementById('memo').value='';save();render();
 }
-function endTrip(){if(!guardAction('終了',true))return;snap('終了');closeCur(Date.now());S.endMs=Date.now();S.phase='sum';save();render()}
+async function endTrip(){const T=Date.now();if(!await guardAction('終了',true))return;snap('終了');closeCur(T);S.endMs=T;S.phase='sum';save();render()}
 
 function renderNow(){
   const c=cur();if(!c)return;const sec=Math.floor((Date.now()-c.startMs)/1000);
@@ -536,12 +564,12 @@ async function flushOutbox(){
 async function finish(){
   if(finish.busy)return;
   const k0=S.calc||{};
-  if(!confirm('この内容で記録しますか？\n\n'+S.member+'　お支払い合計 '+(k0.grand||0).toLocaleString()+'円\n（記録したあとは、この画面では直せません）'))return;
+  if(!await askConfirm('この内容で記録しますか？\n\n'+S.member+'　お支払い合計 '+(k0.grand||0).toLocaleString()+'円\n（記録したあとは、この画面では直せません）','記録する','やめる'))return;
   finish.busy=true;
   const btn=document.querySelector('#sum-card ~ .btn.green, button[onclick="finish()"]');if(btn){btn.disabled=true;btn.textContent='送信中…'}
   const rec=buildUseRecord();
-  try{await sendRecord(rec);alert('スプレッドシートに記録しました');}
-  catch(e){const q=outboxGet();q.push(rec);outboxSet(q);alert('通信できなかった（または時間がかかった）ため、この端末に一時保存しました。電波のよい所で次にアプリを開くと自動で再送します。\n（'+S.member+'　'+rec.recordedDate+'）');}
+  try{await sendRecord(rec);askAlert('スプレッドシートに記録しました');}
+  catch(e){const q=outboxGet();q.push(rec);outboxSet(q);askAlert('通信できなかった（または時間がかかった）ため、この端末に一時保存しました。電波のよい所で次にアプリを開くと自動で再送します。\n（'+S.member+'　'+rec.recordedDate+'）');}
   S=null;save();finish.busy=false;render();updateOutboxNote();
 }
 function updateOutboxNote(){const n=outboxGet().length,e=document.getElementById('outbox-note');if(e)e.textContent=n?`⚠ 未送信の記録が${n}件あります（自動で再送します）`:''}
@@ -555,16 +583,16 @@ function openTimeEdit(kind,ix){
   document.getElementById('m-edit').classList.add('show');
 }
 function closeM(){document.getElementById('m-edit').classList.remove('show')}
-function saveTimeEdit(){
-  const r=document.getElementById('m-reason').value;if(!r){alert('理由を選んでください');return}
+async function saveTimeEdit(){
+  const r=document.getElementById('m-reason').value;if(!r){askAlert('理由を選んでください');return}
   const v=document.getElementById('m-time').value;const base=editTarget.kind==='pickup'?S.pickupMs:S.items[editTarget.ix].startMs;
   const d=new Date(base);const [h,m]=v.split(':').map(Number);d.setHours(h,m,0,0);const nm=d.getTime();
   if(editTarget.kind==='item'){
-    if(nm>Date.now()){alert('これから先の時刻にはできません。');return}
-    if(editTarget.ix>0&&nm<=S.items[editTarget.ix-1].startMs){alert('ひとつ前の開始時刻より前にはできません。');return}
+    if(nm>Date.now()){askAlert('これから先の時刻にはできません。');return}
+    if(editTarget.ix>0&&nm<=S.items[editTarget.ix-1].startMs){askAlert('ひとつ前の開始時刻より前にはできません。');return}
   }
   const diff=Math.abs(nm-base)/60000;
-  if(diff>=60&&!confirm(`⚠ いつもと違う修正です\n\n${fmt(base)} → ${fmt(nm)}（${Math.round(diff)}分の差）\nこのまま修正しますか？`))return;
+  if(diff>=60&&!(await askConfirm(`⚠ いつもと違う修正です\n\n${fmt(base)} → ${fmt(nm)}（${Math.round(diff)}分の差）\nこのまま修正しますか？`,'修正する','やめる')))return;
   S.audit.push({who:S.driver,at:fmt(Date.now()),what:editTarget.kind==='pickup'?'お迎え時刻':'開始時刻',from:fmt(base),to:fmt(nm),reason:r});
   if(editTarget.kind==='pickup')S.pickupMs=nm;else{
     const ix=editTarget.ix;S.items[ix].startMs=nm;if(ix>0)S.items[ix-1].endMs=nm;if(ix===0)S.startedMs=nm;}
@@ -572,4 +600,5 @@ function saveTimeEdit(){
 }
 document.getElementById('member').addEventListener('change',onMemberChange);
 load();render();setInterval(tick,1000);tick();loadLists();updateOutboxNote();
-</script></body></html>
+</script><div id="dlg"><div class="box"><div class="msg" id="dlg-msg"></div><div class="row2" id="dlg-btns"></div></div></div>
+</body></html>
