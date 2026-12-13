@@ -356,7 +356,9 @@ async function undoLast(){
   S.audit.push({who:S.driver,at:fmt(Date.now()),what:'元に戻す',from:u.label,to:'',reason:'押し間違い'});
   S.undo=null;save();render();
 }
-function closeCur(ms){const c=cur();if(c&&c.endMs==null)c.endMs=ms}
+function startCoords(){return lastPos?[[+lastPos.latitude.toFixed(5),+lastPos.longitude.toFixed(5)]]:[]}
+function closeCur(ms){const c=cur();if(c&&c.endMs==null){c.endMs=ms;
+  if(c.type==='leg'&&lastPos){(c.coords=c.coords||[]).push([+lastPos.latitude.toFixed(5),+lastPos.longitude.toFixed(5)])}}}
 async function arrive(kind){const T=Date.now(); // 車→立ち寄り（kind: 'main'=②/③、'w'=①の待機）
   if(!await guardAction('到着'))return;snap(kind==='w'?'到着（待機）':'到着');
   const ms=T;closeCur(ms);
@@ -365,7 +367,7 @@ async function arrive(kind){const T=Date.now(); // 車→立ち寄り（kind: 'm
 }
 async function depart(){const T=Date.now(); // 立ち寄り→車
   if(!await guardAction('出発'))return;snap('出発');
-  const ms=T;closeCur(ms);S.items.push({type:'leg',startMs:ms,endMs:null,memo:'',distM:0});save();render();
+  const ms=T;closeCur(ms);S.items.push({type:'leg',startMs:ms,endMs:null,memo:'',distM:0,coords:startCoords()});save();render();
 }
 async function endStop(){const T=Date.now(); // ③の立ち寄りを終了（ここで③の時間は止まる）→ 出発待ち
   if(!await guardAction('立ち寄り終了'))return;snap('立ち寄り終了');
@@ -374,7 +376,7 @@ async function endStop(){const T=Date.now(); // ③の立ち寄りを終了（�
 function acceptMove(){ // 走行を検知→「出発にする」：検知した時刻から車移動にする
   const d=S.moveDetect;if(!d)return;const c=cur();snap('走行の検知から出発');
   const ms=Math.max(c.startMs+1000,Math.min(d.sinceMs,Date.now()));
-  closeCur(ms);S.items.push({type:'leg',startMs:ms,endMs:null,memo:'',distM:0});
+  closeCur(ms);S.items.push({type:'leg',startMs:ms,endMs:null,memo:'',distM:0,coords:startCoords()});
   S.audit.push({who:S.driver,at:fmt(Date.now()),what:'走行検知から出発',from:'',to:fmt(ms),reason:'GPSで走行を検知'});
   S.moveDetect=null;save();render();
 }
@@ -522,6 +524,14 @@ function renderSum(){
 const OUTBOX='tomonari_v2_outbox';
 function outboxGet(){try{return JSON.parse(localStorage.getItem(OUTBOX)||'[]')}catch(e){return[]}}
 function outboxSet(a){try{localStorage.setItem(OUTBOX,JSON.stringify(a))}catch(e){}}
+function buildMapsUrl(coords){
+  if(!coords||coords.length<2)return '';
+  const MAX=10;let pts=coords;
+  if(pts.length>MAX){const step=(pts.length-2)/(MAX-2);const sm=[pts[0]];for(let i=1;i<MAX-1;i++)sm.push(pts[Math.round(i*step)]);sm.push(pts[pts.length-1]);pts=sm}
+  const f=p=>p[0]+','+p[1];
+  let url='https://www.google.com/maps/dir/?api=1&origin='+f(pts[0])+'&destination='+f(pts[pts.length-1])+'&travelmode=driving';
+  const w=pts.slice(1,-1).map(f).join('|');if(w)url+='&waypoints='+w;return url;
+}
 function ymd(ms){const d=new Date(ms);return d.getFullYear()+'/'+String(d.getMonth()+1).padStart(2,'0')+'/'+String(d.getDate()).padStart(2,'0')}
 function ym(ms){const d=new Date(ms);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')}
 function svcNames(){return [S.sv[1]&&'①福祉有償運送',S.sv[2]&&'②移動支援',S.sv[3]&&'③外出付き添い'].filter(Boolean).join('+')}
@@ -545,6 +555,10 @@ function buildUseRecord(){
     stops:k.stops||0,stopMemos:stops.map(i=>i.memo||'').filter(Boolean).join(' / '),
     ippanTotal:ippan,kabuTotal:kabu,grand:k.grand,
     audit:S.audit.map(a=>`${a.at} ${a.who}:${a.what} ${a.from}→${a.to}(${a.reason})`).join(' || ')});
+  // 走行ルート（区間ごと＋全体）。旧アプリの「ルートを見る」と同じ。GPSが取れていない区間は空欄
+  const legs=S.items.filter(i=>i.type==='leg');
+  legs.slice(0,6).forEach((l,i)=>{r['map'+(i+1)]=buildMapsUrl(l.coords)});
+  r.mapAll=buildMapsUrl([].concat(...legs.map(l=>l.coords||[])));
   return r;
 }
 async function sendRecord(rec){
