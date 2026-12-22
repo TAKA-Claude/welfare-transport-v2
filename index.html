@@ -76,8 +76,10 @@ input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing
    <div class="hint">帰りだけ乗る場合も「片道だけ」を選び、お迎え場所を行き先側にしてください。</div></div>
  </div>
  <div class="card"><div class="lab">② お迎え時刻（この時刻に自動でカウント開始）</div>
+  <div class="trip" style="margin-bottom:8px"><button id="pd-0" class="on" onclick="setPickDay(0)">今日<small id="pd-0-d"></small></button>
+   <button id="pd-1" onclick="setPickDay(1)">翌日<small id="pd-1-d"></small></button></div>
   <input type="time" id="pickup" value="13:00" step="300">
-  <div class="hint">スマホではダイヤルが回る入力になります。渋滞などで遅れるときは、ここを事前に直してください。</div></div>
+  <div class="hint">スマホではダイヤルが回る入力になります。夜中（0時すぎ）のお迎えを前の日に準備するときは「翌日」を選んでください。渋滞などで遅れるときは、ここを事前に直してください。</div></div>
  <div class="card hide" id="opt-card"><div class="lab">①のオプション</div>
   <label style="font-size:14px;display:block;margin-bottom:8px"><input type="checkbox" id="opt-pickup"> 迎車・回送（＋300円／1回の利用につき1回）</label>
   <label style="font-size:14px;display:block"><input type="checkbox" id="opt-wheel"> 車椅子（＋300円／1回の利用につき1回）</label></div>
@@ -264,13 +266,26 @@ function toggleSvc(n){
 function svcBadges(sv){return [1,2,3].filter(i=>sv[i]).map(i=>`<span class="badge b${i}">${['','①福祉有償運送','②移動支援','③保険外（自費）'][i]}</span>`).join('')}
 
 // ---- 予約→自動スタート
-function pickupMs(hhmm){const [h,m]=hhmm.split(':').map(Number);const d=new Date();d.setHours(h,m,0,0);return d.getTime()}
-function reserve(){
+let pickDay=0; // 0=今日、1=翌日
+const WD='日月火水木金土';
+function mdw(ms){const d=new Date(ms);return (d.getMonth()+1)+'/'+d.getDate()+'（'+WD[d.getDay()]+'）'}
+function setPickDay(n){pickDay=n;document.getElementById('pd-0').className=n?'':'on';document.getElementById('pd-1').className=n?'on':'';showPickDays()}
+function showPickDays(){const t=Date.now();document.getElementById('pd-0-d').textContent=mdw(t);document.getElementById('pd-1-d').textContent=mdw(t+864e5)}
+function pickupMs(hhmm,dayOff){const [h,m]=hhmm.split(':').map(Number);const d=new Date();d.setDate(d.getDate()+(dayOff||0));d.setHours(h,m,0,0);return d.getTime()}
+// 予定の表示：今日なら時刻だけ、ほかの日は日付つき
+function fmtPick(ms){const a=new Date(ms),b=new Date();return a.toDateString()===b.toDateString()?fmt(ms):mdw(ms)+' '+fmt(ms)}
+async function reserve(){
   if(!sel[1]&&!sel[2]&&!sel[3]){askAlert('サービスを選んでください');return}
+  // 「今日」で、もう過ぎた時刻（10分以上前）を選んだときは、翌日のつもりではないか確かめる
+  let pm=pickupMs(document.getElementById('pickup').value,pickDay);
+  if(pickDay===0&&pm<Date.now()-10*60000){
+    const n=pm+864e5;
+    if(await askConfirm('お迎え時刻 '+fmt(pm)+' は、今日だともう過ぎています。\n\n翌日 '+mdw(n)+' '+fmt(n)+' のお迎えにしますか？\n（「今日のまま」にすると、すぐにカウントが始まります）','翌日にする','今日のまま')){pm=n;setPickDay(1)}
+  }
   S={phase:'wait',driver:document.getElementById('driver').value,member:document.getElementById('member').value,
      sv:{...sel},oneway:onewayMode,kaigo:(sel[2]||sel[3])&&document.getElementById('kaigo').checked,plannedMin:parseInt(document.getElementById('planned').value,10),opts:{pickup:sel[1]&&document.getElementById('opt-pickup').checked,wheel:sel[1]&&document.getElementById('opt-wheel').checked,night:false},burden:(()=>{const b=(MEMBERS.find(x=>x.name===document.getElementById('member').value)||{}).burden;return (typeof b==='number')?b:10})(),
-     pickupMs:pickupMs(document.getElementById('pickup').value),startedMs:null,autoStarted:false,items:[],audit:[],expense:{amount:0,memo:''},endMs:null};
-  save();render();
+     pickupMs:pm,startedMs:null,autoStarted:false,items:[],audit:[],expense:{amount:0,memo:''},endMs:null};
+  save();setPickDay(0);render();
 }
 function startAt(ms,auto){
   S.phase='run';S.startedMs=ms;S.autoStarted=auto;
@@ -410,7 +425,7 @@ function render(){
   load_if_null();
   if(!S){show('setup');document.getElementById('hd-sub').textContent='新規';return}
   document.getElementById('hd-sub').textContent=S.member;
-  if(S.phase==='wait'){show('wait');document.getElementById('wait-time').textContent=fmt(S.pickupMs);document.getElementById('wait-svcs').innerHTML=svcBadges(S.sv);return}
+  if(S.phase==='wait'){show('wait');document.getElementById('wait-time').textContent=fmtPick(S.pickupMs);document.getElementById('wait-svcs').innerHTML=svcBadges(S.sv);return}
   if(S.phase==='run'){
     show('run');
     const b=document.getElementById('auto-banner');
@@ -620,6 +635,6 @@ async function saveTimeEdit(){
   save();closeM();render();
 }
 document.getElementById('member').addEventListener('change',onMemberChange);
-load();render();setInterval(tick,1000);tick();loadLists();updateOutboxNote();
+showPickDays();load();render();setInterval(tick,1000);tick();loadLists();updateOutboxNote();
 </script><div id="dlg"><div class="box"><div class="msg" id="dlg-msg"></div><div class="row2" id="dlg-btns"></div></div></div>
 </body></html>
