@@ -167,12 +167,17 @@ function askAlert(msg){
 let MEMBERS=[];
 function showSyncErr(){askAlert('連携の状態：'+(document.getElementById('sync-label').textContent)+'\n接続先：'+GAS_URL.slice(0,60)+'…\n画面の場所：'+location.protocol+'//'+(location.host||'(ファイル)')+'\nエラー内容：'+(window.__syncErr||'なし'))}
 function setSync(type,label){const b=document.getElementById('sync-badge');b.className='sync-badge '+type;document.getElementById('sync-label').textContent=label}
+// 社員番号（アルコールチェックアプリと同じ3桁。先頭の0を残すため文字列で持つ）
+let DRIVERS=[];
+function empNoOf(name){const x=DRIVERS.find(d=>d.name===name)||{};const raw=String(x.empNo??x.no??x['社員番号']??'').trim();
+  return /^\d{1,3}$/.test(raw)?raw.padStart(3,'0'):raw}
 async function loadLists(){
   setSync('checking','連動確認中');
   try{
     const [d,m]=await Promise.all([fetch(GAS_URL+'?action=getDrivers').then(r=>r.json()),fetch(GAS_URL+'?action=getMembers').then(r=>r.json())]);
     const ds=document.getElementById('driver'),ms=document.getElementById('member');
-    if((d.drivers||[]).length)ds.innerHTML=d.drivers.map(x=>`<option>${x.name}</option>`).join('');
+    DRIVERS=d.drivers||[];
+    if(DRIVERS.length)ds.innerHTML=DRIVERS.map(x=>`<option>${x.name}</option>`).join('');
     MEMBERS=m.members||[];MEMBERS.forEach(x=>{const raw=String(x.burden??'').trim();let n=NaN;
       if(raw!==''){const v=parseFloat(raw.replace(/[^0-9.]/g,''));if(!isNaN(v)){n=raw.includes('割')?v*10:(v>0&&v<1?v*100:v)}}
       x.burden=(n>=0&&n<=100)?Math.round(n):10;x.burdenOk=(n>=0&&n<=100)});
@@ -313,7 +318,8 @@ async function saveCancel(r){
   const rec=baseRec('取消'),reason=document.getElementById('c-reason').value;
   const timing={free:'60分前までに連絡あり',late:'60分前を過ぎて取消',none:'連絡なし'}[r.t];
   const fee8=r.csvC+(r.bill2?r.fee2:0);
-  Object.assign(rec,{recordedDate:ymd(Date.now()),month:ym(S.pickupMs),startTime:fmt(S.pickupMs),cancelTiming:timing,plannedMin:S.plannedMin,
+  // 利用日＝お迎えの予定日（取消料の月もこの日で決まる）。取消を記録した日は別の列に残す
+  Object.assign(rec,{recordedDate:ymd(S.pickupMs),cancelRecordedDate:ymd(Date.now()),month:ym(S.pickupMs),startTime:fmt(S.pickupMs),cancelTiming:timing,plannedMin:S.plannedMin,
     plan2:r.plan2||'',fee2calc:S.sv[2]?r.fee2:'',bill2:S.sv[2]?(r.bill2?'請求する':'請求しない'):'',cancelFee2:r.csvT,cancelFee8:fee8,
     waive:r.waive?'免除':'',waiveReason:r.waive?reason:'',waiveMemo:document.getElementById('c-memo').value,
     ippanTotal:r.csvT,kabuTotal:fee8,grand:r.csvT+fee8,
@@ -539,7 +545,7 @@ function memberInfo(){return MEMBERS.find(x=>x.name===S.member)||{}}
 function baseRec(kind){
   const m=memberInfo();
   return{action:'saveRecordV2',tripId:S.tripId||(S.tripId='t'+Date.now().toString(36)+Math.random().toString(36).slice(2,6)),kind,
-    recordedAt:fmt(Date.now()),recordedDate:ymd(S.pickupMs),month:ym(S.pickupMs),driver:S.driver,member:S.member,memberNo:m.no||'',
+    recordedAt:fmt(Date.now()),recordedDate:ymd(S.pickupMs),month:ym(S.pickupMs),driver:S.driver,empNo:empNoOf(S.driver),member:S.member,memberNo:m.no||'',
     services:svcNames(),oneway:S.sv[1]?(S.oneway?'片道だけ':'往復'):'',kaigo:S.kaigo?'あり':''}
 }
 function buildUseRecord(){
@@ -578,7 +584,8 @@ async function flushOutbox(){
 async function finish(){
   if(finish.busy)return;
   const k0=S.calc||{};
-  if(!await askConfirm('この内容で記録しますか？\n\n'+S.member+'　お支払い合計 '+(k0.grand||0).toLocaleString()+'円\n（記録したあとは、この画面では直せません）','記録する','やめる'))return;
+  const noEmp=empNoOf(S.driver)?'':'\n\n⚠ '+S.driver+'さんの社員番号が「ドライバー」シートに入っていません（記録はできます）';
+  if(!await askConfirm('この内容で記録しますか？\n\n'+S.member+'　お支払い合計 '+(k0.grand||0).toLocaleString()+'円\n（記録したあとは、この画面では直せません）'+noEmp,'記録する','やめる'))return;
   finish.busy=true;
   const btn=document.querySelector('#sum-card ~ .btn.green, button[onclick="finish()"]');if(btn){btn.disabled=true;btn.textContent='送信中…'}
   const rec=buildUseRecord();
