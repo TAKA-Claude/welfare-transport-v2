@@ -220,10 +220,10 @@ function startGPS(){
     if(lastPos){
       const d=hav(lastPos,here),dt=Math.max(1,(ts-lastPos.ts)/1000),v=d/dt;
       if(c.type==='leg'){ // 車で移動中：現行どおり（3m以上の移動を数える）
-        if(d>3)c.distM=(c.distM||0)+d;
+        if(d>3)addDist(c,d);
         if((c.distM||0)-(c.lastRec||0)>=200||!(c.coords||[]).length){(c.coords=c.coords||[]).push([+here.latitude.toFixed(5),+here.longitude.toFixed(5)]);c.lastRec=c.distM}
       }else{ // 立ち寄り中・出発待ち：車の速さのときだけ数える（歩きは数えない）
-        if(v>=SPD_COUNT&&d>3)c.distM=(c.distM||0)+d;
+        if(v>=SPD_COUNT&&d>3)addDist(c,d);
         if(v>=SPD_DETECT){if(!fastN)fastSince=lastPos.ts;fastN++;
           if(fastN>=3&&!S.moveDetect&&Date.now()>(S.moveSnooze||0)){S.moveDetect={sinceMs:fastSince};renderNow()}}
         else fastN=0;
@@ -236,7 +236,24 @@ function stopGPS(){if(geoId!==null){navigator.geolocation.clearWatch(geoId);geoI
 function syncGPS(){if(S&&S.phase==='run'&&S.sv&&S.sv[1])startGPS();else stopGPS()}
 function legTotalM(){return S.items.reduce((a,i)=>a+(i.distM||0),0)}
 function offLegM(){return S.items.filter(i=>i.type!=='leg').reduce((a,i)=>a+(i.distM||0),0)}
-function nightNow(){const h=new Date().getHours();return h>=22||h<5}
+function isNightMs(ms){const h=new Date(ms).getHours();return h>=22||h<5}
+function nightNow(){return isNightMs(Date.now())}
+// 夜間割増（2026-12-23 統合管理の部屋の決定）：午後10時〜翌5時に走った分の運賃だけに2割増し
+// 走った距離を「昼／夜」の区切りで順に記録し、メーターと同じく、夜に増えた運賃（夜の距離で加算された分）だけに掛ける
+// 初乗り運賃は、お迎え（開始）の時刻が夜なら夜の分に入れる。迎車・車いす・待機・実費には掛けない。1円未満は切り捨て
+function addDist(c,d){
+  c.distM=(c.distM||0)+d;
+  const n=nightNow()?1:0;S.dseg=S.dseg||[];const last=S.dseg[S.dseg.length-1];
+  if(last&&last.n===n)last.m+=d;else S.dseg.push({n,m:d});
+}
+function nightCalc(){
+  const total=legTotalM(),baseFare=calcFare(total);
+  if(!S.dseg){ // 改修前に始めた利用（区切りの記録がない）は、これまでどおり
+    const add=S.opts&&S.opts.night?Math.floor(baseFare*FARE2.nightRate):0;return{baseFare,nightFare:add?baseFare:0,nightM:add?total:0,nightAdd:add};}
+  let cum=0,nightFare=isNightMs(S.startedMs)?FARE2.base:0,nightM=0;
+  S.dseg.forEach(g=>{if(g.n){nightFare+=calcFare(cum+g.m)-calcFare(cum);nightM+=g.m}cum+=g.m});
+  return{baseFare,nightFare,nightM,nightAdd:Math.floor(nightFare*FARE2.nightRate)};
+}
 const COMP_PCT={day:0,holiday:20,eve:25,night:50,newyear:50};
 const COMP_LABEL={day:'平日日中',holiday:'土日祝',eve:'早朝・夜間',night:'深夜',newyear:'年末年始'};
 const HOLIDAYS=['2026-11-23','2027-01-01','2027-01-11'];
@@ -288,7 +305,7 @@ async function reserve(){
   save();setPickDay(0);render();
 }
 function startAt(ms,auto){
-  S.phase='run';S.startedMs=ms;S.autoStarted=auto;
+  S.phase='run';S.startedMs=ms;S.autoStarted=auto;S.dseg=[];
   // お迎え時刻から最初の項目を開始：①があれば車区間、なければ立ち寄り(②/③)
   S.items=[S.sv[1]?{type:'leg',startMs:ms,endMs:null,memo:'お迎え→',distM:0}:{type:'stop',svc:S.sv[3]?3:2,startMs:ms,endMs:null,memo:''}];
   save();render();
@@ -342,7 +359,6 @@ async function saveCancel(r){
   try{await sendRecord(rec)}catch(e){const q=outboxGet();q.push(rec);outboxSet(q);updateOutboxNote()}
 }
 function tick(){
-  if(S&&S.phase==='run'&&S.sv[1]&&S.opts&&!S.opts.night&&nightNow()){S.opts.night=true;save()}
   if(S&&S.phase==='wait'&&Date.now()>=S.pickupMs)startAt(S.pickupMs,true); // 時刻から数え直す（遅れて開いても予定時刻が起点）
   if(S&&S.phase==='wait'){const d=Math.floor((S.pickupMs-Date.now())/1000);document.getElementById('wait-count').textContent='開始まであと '+mmss(d)}
   if(S&&S.phase==='run')renderNow();
@@ -350,7 +366,7 @@ function tick(){
 
 // ---- 進行
 function cur(){return S.items[S.items.length-1]}
-function snap(label){S.undo={label,at:Date.now(),items:JSON.parse(JSON.stringify(S.items)),phase:S.phase,endMs:S.endMs}}
+function snap(label){S.undo={label,at:Date.now(),items:JSON.parse(JSON.stringify(S.items)),dseg:JSON.parse(JSON.stringify(S.dseg||[])),phase:S.phase,endMs:S.endMs}}
 function warnLog(msg){S.audit.push({who:S.driver,at:fmt(Date.now()),what:'警告を確認して続行',from:'',to:'',reason:msg.split('\n')[0]})}
 // いつもと違う押し方のとき警告を出す。続けるなら true
 async function guardAction(name,isEnd){
@@ -373,7 +389,7 @@ async function undoLast(){
   const u=S.undo,ago=Math.round((Date.now()-u.at)/1000);
   const m=`⚠ 元に戻します\n\n直前の操作「${u.label}」（${fmt(u.at)}、${ago}秒前）を取り消し、その時刻の記録を消します。\n進行中の時間は、前の状態から続けて数えます。\n\nよろしいですか？`;
   if(!await askConfirm(m,'元に戻す','やめる'))return;
-  S.items=u.items;S.phase=u.phase==='sum'?'run':u.phase;S.endMs=null;
+  S.items=u.items;if(u.dseg)S.dseg=u.dseg;S.phase=u.phase==='sum'?'run':u.phase;S.endMs=null;
   S.audit.push({who:S.driver,at:fmt(Date.now()),what:'元に戻す',from:u.label,to:'',reason:'押し間違い'});
   S.undo=null;save();render();
 }
@@ -418,7 +434,7 @@ function renderNow(){
   const st=S.items.filter(i=>i.type==='stop'&&i.svc===3);
   const tot3=st.reduce((a,i)=>a+Math.floor(((i.endMs||Date.now())-i.startMs)/1000),0);
   document.getElementById('now-card').innerHTML=`<div class="lab">いま</div><div style="font-weight:800;margin-bottom:6px">${title}</div>${(S.moveDetect&&!isLeg)?`<div class="hint" style="background:#fff4d6;border:2px solid #e0a800;border-radius:12px;padding:10px;color:#7a5a00;font-weight:800">🚐 ${fmt(S.moveDetect.sinceMs)} ごろから車の速さで走っています。${isGap?'':'立ち寄りを終了して、'}出発にしますか？<br><button class="btn" style="margin-top:8px" onclick="acceptMove()">出発にする（${fmt(S.moveDetect.sinceMs)}から）</button><button class="btn ghost" style="margin-top:6px" onclick="dismissMove()">まだ走っていない（10分間表示しない）</button></div>`:''}
-   <div class="big">${mmss(sec)}</div>${sec>3*3600?`<div class="hint" style="color:var(--red);font-weight:800">⚠ 3時間を超えています。終了や出発の押し忘れではありませんか？</div>`:''}${(isLeg||(S.sv[1]&&legTotalM()>0))?`<div class="hint"><b>${((c.distM||0)/1000).toFixed(3)} km</b>（全区間 ${(legTotalM()/1000).toFixed(3)} km → 運賃 ${calcFare(legTotalM()).toLocaleString()}円）<br>${gpsMsg}</div>`:''}${S.opts&&S.opts.night?`<div class="hint" style="color:#7c3aed;font-weight:800">🌙 夜間割増（＋20%）が入っています</div>`:''}<div class="hint">${fmt(c.startMs)} から　<a href="#" onclick="openTimeEdit('item',${S.items.length-1});return false">開始時刻を直す</a></div>
+   <div class="big">${mmss(sec)}</div>${sec>3*3600?`<div class="hint" style="color:var(--red);font-weight:800">⚠ 3時間を超えています。終了や出発の押し忘れではありませんか？</div>`:''}${(isLeg||(S.sv[1]&&legTotalM()>0))?`<div class="hint"><b>${((c.distM||0)/1000).toFixed(3)} km</b>（全区間 ${(legTotalM()/1000).toFixed(3)} km → 運賃 ${calcFare(legTotalM()).toLocaleString()}円）<br>${gpsMsg}</div>`:''}${S.sv[1]&&nightNow()?`<div class="hint" style="color:#7c3aed;font-weight:800">🌙 夜間の時間帯です（22時〜5時に走った分の運賃に＋20%）</div>`:''}<div class="hint">${fmt(c.startMs)} から　<a href="#" onclick="openTimeEdit('item',${S.items.length-1});return false">開始時刻を直す</a></div>
    ${c.svc==='w'?`<div class="hint" style="color:var(--gold);font-weight:800">待機：${Math.floor(sec/60)}分（10分までは無料、超えた分は10分ごとに250円）</div>`:''}${S.sv[3]?`<div class="hint" style="color:var(--purple);font-weight:800">③ 合計 ${Math.floor(tot3/60)}分（立ち寄り${st.length}か所）</div>`:''}`;
 }
 function render(){
@@ -500,12 +516,12 @@ function renderSum(){
   h+=`<div class="row"><span>お迎え〜終了</span><b>${fmt(S.startedMs)}〜${fmt(S.endMs)}</b></div>`;
   let t1=0;
   if(S.sv[1]){
-    const dist=legTotalM(),baseFare=calcFare(dist),night=S.opts.night,fare=night?Math.floor(baseFare*(1+FARE2.nightRate)):baseFare;
+    const dist=legTotalM(),nc=nightCalc(),baseFare=nc.baseFare,fare=baseFare+nc.nightAdd,night=nc.nightAdd>0;
     const pk=S.opts.pickup?FARE2.pickup:0,wh=S.opts.wheel?FARE2.wheelchair:0;
     t1=fare+pk+wh+(S.oneway?0:waitFee);
     h+=`<div class="row"><span>①走行距離（${S.items.filter(i=>i.type==='leg').length}区間の合計）</span><b>${(dist/1000).toFixed(3)} km</b></div>
     <div class="row"><span>運賃（初乗り1回＋加算）</span><b>${baseFare.toLocaleString()}円</b></div>`;
-    if(night)h+=`<div class="row"><span>夜間割増（＋20%）</span><b>＋${(fare-baseFare).toLocaleString()}円</b></div>`;
+    if(night)h+=`<div class="row"><span>夜間割増（22時〜5時に走った分の運賃 ${nc.nightFare.toLocaleString()}円の20%）<br><small style="color:var(--gray)">夜間の走行 ${(nc.nightM/1000).toFixed(3)} km${S.dseg&&isNightMs(S.startedMs)?'・初乗りを含む':''}</small></span><b>＋${(fare-baseFare).toLocaleString()}円</b></div>`;
     if(pk)h+=`<div class="row"><span>迎車・回送</span><b>＋${pk}円</b></div>`;
     if(wh)h+=`<div class="row"><span>車椅子</span><b>＋${wh}円</b></div>`;
     if(!S.oneway)h+=`<div class="row"><span>待機（合計${waitMin}分）</span><b>＋${waitFee.toLocaleString()}円</b></div>`;
@@ -533,8 +549,8 @@ function renderSum(){
   if(expT>0)h+=`<div class="row"><span>明細3　有料道路・駐車料金（実費）${S.expense.t.memo?'（'+S.expense.t.memo+'）':''}</span><b>${expT.toLocaleString()}円</b></div>`;
   const grand=t1+expT+(sup?sup.user:0)+(S.sv[3]?c.total+expC:0);
   h+=`<div class="row" style="border-top:2px solid var(--line);margin-top:6px"><span><b>お客様のお支払い合計</b></span><b style="font-size:20px">${grand.toLocaleString()}円</b></div>`;
-  const d1=S.sv[1]?{km:+(legTotalM()/1000).toFixed(3),legs:S.items.filter(i=>i.type==='leg').length,baseFare:calcFare(legTotalM()),night:!!S.opts.night,pickup:S.opts.pickup?FARE2.pickup:0,wheel:S.opts.wheel?FARE2.wheelchair:0,waitMin:S.oneway?0:waitMin,waitFee:S.oneway?0:waitFee}:null;
-  if(d1){d1.fare=d1.night?Math.floor(d1.baseFare*(1+FARE2.nightRate)):d1.baseFare;d1.nightAdd=d1.fare-d1.baseFare}
+  const d1=S.sv[1]?{km:+(legTotalM()/1000).toFixed(3),legs:S.items.filter(i=>i.type==='leg').length,baseFare:calcFare(legTotalM()),night:nightCalc().nightAdd>0,pickup:S.opts.pickup?FARE2.pickup:0,wheel:S.opts.wheel?FARE2.wheelchair:0,waitMin:S.oneway?0:waitMin,waitFee:S.oneway?0:waitFee}:null;
+  if(d1){d1.nightAdd=nightCalc().nightAdd;d1.fare=d1.baseFare+d1.nightAdd}
   S.calc={t1,d1,expT,expTMemo:S.expense.t.memo,sup:sup&&{min:min2,zone:S.zone2,base:sup.f.base,zoneAdd:sup.f.zoneAdd,total:sup.f.total,user:sup.user,city:sup.city,burden:(S.burden??10)},c3:S.sv[3]?c.total:0,c3d:S.sv[3]?{min:c.min,units:c.units,base15:c.groups.length?c.groups[0].price:0,breakdown:c.groups.map(g=>`${COMP_LABEL[g.key]}${g.price}x${g.count}`).join(' / ')}:null,expC,expCMemo:S.expense.c.memo,stops:stopsCnt,grand};
   if(S.sv[2]||S.sv[3])h+=`<div class="row"><span>請求書の備考</span><b>立ち寄り${stopsCnt}か所</b></div>`;
   document.getElementById('sum-card').innerHTML=h;
