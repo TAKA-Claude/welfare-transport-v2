@@ -121,6 +121,7 @@ input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing
 
 <!-- ④ まとめ -->
 <section id="s-sum" class="hide">
+ <div class="card" id="end-edit-card"><button class="btn ghost" style="margin:0" onclick="openTimeEdit('end')">🕒 終了時刻を直す（終了の押し忘れなど）</button></div>
  <div class="card hide" id="undo-sum"><button class="btn ghost" style="margin:0;border-color:#8a94a6;color:#6b7689" onclick="undoLast()">↩ 終了を押し間違えた（元に戻す）</button></div>
  <div class="card" id="sum-card"></div>
  <div class="card"><div class="lab">実費（立替・割増対象外）</div>
@@ -138,7 +139,9 @@ input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing
  <div class="lab" id="m-title">開始時刻を直す</div>
  <input type="time" id="m-time" step="60">
  <div class="lab" style="margin-top:12px">理由（必須）</div>
- <select id="m-reason"><option value="">選んでください</option><option>渋滞・遅れ</option><option>お迎えが早まった</option><option>ボタン押し忘れ</option><option>利用者の都合</option><option>その他</option></select>
+ <select id="m-reason"></select>
+ <input type="text" id="m-memo" class="hide" placeholder="メモ（その他のときは必須）" style="margin-top:8px">
+ <div class="hint" id="m-note"></div>
  <button class="btn" onclick="saveTimeEdit()">修正する</button><button class="btn gray" onclick="closeM()">やめる</button>
 </div></div>
 
@@ -430,8 +433,9 @@ async function endTrip(){const T=Date.now();if(!await guardAction('終了',true)
   // お迎えから終了までが4時間以上なら、時間が正しいか確かめる（2026-12-26）
   const dur=Math.floor((T-S.startedMs)/60000);
   if(dur>=240){const hm=Math.floor(dur/60)+'時間'+(dur%60)+'分';
-    if(!await askConfirm('⚠ お迎え（'+fmtPick(S.startedMs)+'）から今（'+fmtPick(T)+'）まで、'+hm+'です。\n\n正しいですか？\n（終了や出発の押し忘れのときは「戻る」を押して、管理者に連絡してください）','正しい','戻る'))return;
-    S.audit.push({who:S.driver,at:fmt(Date.now()),what:'長時間の確認',from:fmtPick(S.startedMs),to:fmtPick(T),reason:hm+'（正しいを選択）'})}
+    const okLong=await askConfirm('⚠ お迎え（'+fmtPick(S.startedMs)+'）から今（'+fmtPick(T)+'）まで、'+hm+'です。\n\n正しいですか？\n（終了を押し忘れていたときは「時刻を直す」を押して、本当の終了時刻を入れてください）','正しい','時刻を直す');
+    if(okLong)S.audit.push({who:S.driver,at:fmt(Date.now()),what:'長時間の確認',from:fmtPick(S.startedMs),to:fmtPick(T),reason:hm+'（正しいを選択）'});
+    else{snap('終了');closeCur(T);S.endMs=T;S.phase='sum';save();render();openTimeEdit('end');return}}
   snap('終了');closeCur(T);S.endMs=T;S.phase='sum';save();render()}
 
 function renderNow(){
@@ -504,8 +508,8 @@ async function confirmNight3(ms,when,o){
 function isHW(d){const w=d.getDay();if(w===0||w===6)return true;const k=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;return HOLIDAYS.includes(k)}
 function band(d){const md=(d.getMonth()+1)*100+d.getDate(),h=d.getHours()+d.getMinutes()/60,c=['day'];
   if(md>=1230||md<=103)c.push('newyear');
-  // 例外で受けた深夜は、早朝・夜間の単価
-  if(h>=22||h<6)c.push(S&&S.nightOk?'eve':'night');else{if(isHW(d))c.push('holiday');if((h>=6&&h<8)||(h>=18&&h<22))c.push('eve')}
+  // ③の深夜（22〜6時）は、約款に深夜の料金がないため、いつも早朝・夜間（+25%）の単価（2026-12-26 統合管理の部屋の決定）
+  if(h>=22||h<6)c.push('eve');else{if(isHW(d))c.push('holiday');if((h>=6&&h<8)||(h>=18&&h<22))c.push('eve')}
   let b='day';c.forEach(k=>{if(COMP_PCT[k]>COMP_PCT[b])b=k});return{key:b,pct:COMP_PCT[b]}}
 const unitPrice=(b,p)=>Math.ceil(b*(100+p)/1000)*10;
 function compSegs(){return S.items.filter(i=>i.type==='stop'&&i.svc===3).map(i=>({s:i.startMs,e:i.endMs||Date.now()}))}
@@ -645,16 +649,21 @@ async function finish(){
 function updateOutboxNote(){const n=outboxGet().length,e=document.getElementById('outbox-note');if(e)e.textContent=n?`⚠ 未送信の記録が${n}件あります（自動で再送します）`:''}
 
 // ---- 開始時刻の修正（回転式の時刻入力＋理由＋履歴）
+const REASONS={start:['渋滞・遅れ','お迎えが早まった','ボタン押し忘れ','利用者の都合','その他'],end:['終了の押し忘れ','利用者の都合','その他']};
 function openTimeEdit(kind,ix){
   editTarget={kind,ix};
-  const ms=kind==='pickup'?S.pickupMs:S.items[ix].startMs;
-  document.getElementById('m-title').textContent=kind==='pickup'?'お迎え時刻を直す':'開始時刻を直す';
-  document.getElementById('m-time').value=fmt(ms);document.getElementById('m-reason').value='';
+  const ms=kind==='pickup'?S.pickupMs:kind==='end'?S.endMs:S.items[ix].startMs;
+  document.getElementById('m-title').textContent=kind==='pickup'?'お迎え時刻を直す':kind==='end'?'終了時刻を直す（いま：'+fmtPick(S.endMs)+'）':'開始時刻を直す';
+  document.getElementById('m-reason').innerHTML='<option value="">選んでください</option>'+REASONS[kind==='end'?'end':'start'].map(r=>'<option>'+r+'</option>').join('');
+  const memo=document.getElementById('m-memo');memo.value='';memo.classList.toggle('hide',kind!=='end');
+  document.getElementById('m-note').textContent=kind==='end'?'お迎え（'+fmtPick(S.startedMs)+'）より前や、今より後の時刻にはできません。日付をまたぐときは、自動で前の日として扱います。':'';
+  document.getElementById('m-time').value=fmt(ms);
   document.getElementById('m-edit').classList.add('show');
 }
 function closeM(){document.getElementById('m-edit').classList.remove('show')}
 async function saveTimeEdit(){
   const r=document.getElementById('m-reason').value;if(!r){askAlert('理由を選んでください');return}
+  if(editTarget.kind==='end')return saveEndEdit(r);
   const v=document.getElementById('m-time').value;const base=editTarget.kind==='pickup'?S.pickupMs:S.items[editTarget.ix].startMs;
   const d=new Date(base);const [h,m]=v.split(':').map(Number);d.setHours(h,m,0,0);const nm=d.getTime();
   if(editTarget.kind==='item'){
@@ -663,10 +672,27 @@ async function saveTimeEdit(){
   }
   const diff=Math.abs(nm-base)/60000;
   if(diff>=60&&!(await askConfirm(`⚠ いつもと違う修正です\n\n${fmt(base)} → ${fmt(nm)}（${Math.round(diff)}分の差）\nこのまま修正しますか？`,'修正する','やめる')))return;
-  S.audit.push({who:S.driver,at:fmt(Date.now()),what:editTarget.kind==='pickup'?'お迎え時刻':'開始時刻',from:fmt(base),to:fmt(nm),reason:r});
   if(editTarget.kind==='pickup'&&!(await confirmNight3(nm,'お迎え予定')))return;
+  S.audit.push({who:S.driver,at:fmt(Date.now()),what:editTarget.kind==='pickup'?'お迎え時刻':'開始時刻',from:fmt(base),to:fmt(nm),reason:r});
   if(editTarget.kind==='pickup')S.pickupMs=nm;else{
     const ix=editTarget.ix;S.items[ix].startMs=nm;if(ix>0)S.items[ix-1].endMs=nm;if(ix===0)S.startedMs=nm;}
+  save();closeM();render();
+}
+// 終了時刻の入れ直し（2026-12-26）。開始時刻の修正と同じく、理由は必須で履歴に残す。料金は入れ直した時刻で計算し直す
+async function saveEndEdit(r){
+  const memo=document.getElementById('m-memo').value.trim();
+  if(r==='その他'&&!memo){askAlert('「その他」のときはメモを入れてください');return}
+  const v=document.getElementById('m-time').value;if(!v){askAlert('時刻を入れてください');return}
+  const base=S.endMs,[h,m]=v.split(':').map(Number);const d=new Date(base);d.setHours(h,m,0,0);let nm=d.getTime();
+  if(nm>Date.now())nm-=864e5;                     // 今より後になる時刻は、前の日として扱う（日付をまたいだ押し忘れ）
+  if(nm<S.startedMs){askAlert('お迎え（'+fmtPick(S.startedMs)+'）より前の時刻にはできません。');return}
+  const last=S.items[S.items.length-1];
+  if(nm<=last.startMs){askAlert('最後の区切り（'+fmtPick(last.startMs)+' からの「'+(last.type==='leg'?'車移動':last.type==='gap'?'出発待ち':last.svc==='w'?'待機':'立ち寄り')+'」）より前にはできません。\nそれより前に終わっていたときは、管理者に連絡してください。');return}
+  if(nm===base){closeM();return}
+  const diff=Math.round(Math.abs(nm-base)/60000);
+  if(!await askConfirm('終了時刻を直します\n\n'+fmtPick(base)+' → '+fmtPick(nm)+'（'+diff+'分の差）\n料金を、直した時刻で計算し直します。よろしいですか？','直す','やめる'))return;
+  last.endMs=nm;S.endMs=nm;
+  S.audit.push({who:S.driver,at:fmt(Date.now()),what:'終了時刻',from:fmtPick(base),to:fmtPick(nm),reason:r+(memo?'：'+memo:'')});
   save();closeM();render();
 }
 document.getElementById('member').addEventListener('change',onMemberChange);
