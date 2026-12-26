@@ -299,10 +299,11 @@ async function reserve(){
     const n=pm+864e5;
     if(await askConfirm('お迎え時刻 '+fmt(pm)+' は、今日だともう過ぎています。\n\n翌日 '+mdw(n)+' '+fmt(n)+' のお迎えにしますか？\n（「今日のまま」にすると、すぐにカウントが始まります）','翌日にする','今日のまま')){pm=n;setPickDay(1)}
   }
-  S={phase:'wait',driver:document.getElementById('driver').value,member:document.getElementById('member').value,
+  const ns={phase:'wait',driver:document.getElementById('driver').value,member:document.getElementById('member').value,
      sv:{...sel},oneway:onewayMode,kaigo:(sel[2]||sel[3])&&document.getElementById('kaigo').checked,plannedMin:parseInt(document.getElementById('planned').value,10),opts:{pickup:sel[1]&&document.getElementById('opt-pickup').checked,wheel:sel[1]&&document.getElementById('opt-wheel').checked,night:false},burden:(()=>{const b=(MEMBERS.find(x=>x.name===document.getElementById('member').value)||{}).burden;return (typeof b==='number')?b:10})(),
      pickupMs:pm,startedMs:null,autoStarted:false,items:[],audit:[],expense:{amount:0,memo:''},endMs:null};
-  save();setPickDay(0);render();
+  if(!await confirmNight3(ns.pickupMs,'お迎え予定',ns))return;   // 確認が済むまで予約を確定しない
+  S=ns;save();setPickDay(0);render();
 }
 function startAt(ms,auto){
   S.phase='run';S.startedMs=ms;S.autoStarted=auto;S.dseg=[];
@@ -314,6 +315,7 @@ async function startNow(){
   const early=Math.max(0,Math.round((S.pickupMs-Date.now())/60000));
   const msg=early>0?`予定（${fmt(S.pickupMs)}）より${early}分早いですが、今（${fmt(Date.now())}）から開始します。\nよろしいですか？`:`今（${fmt(Date.now())}）から開始します。\nよろしいですか？`;
   if(!await askConfirm(msg,'今すぐ開始する','やめる'))return;
+  if(!await confirmNight3(Date.now(),'開始'))return;
   if(early>0)S.audit.push({who:S.driver,at:fmt(Date.now()),what:'開始（今すぐ）',from:fmt(S.pickupMs),to:fmt(Date.now()),reason:'予定より早く開始'});
   startAt(Date.now(),false);
 }
@@ -424,7 +426,13 @@ async function nextStop(){const T=Date.now(); // ①なしで次の立ち寄り�
   S.items.push({type:'stop',svc:S.sv[3]?3:2,startMs:ms,endMs:null,memo:document.getElementById('memo').value.trim()});
   document.getElementById('memo').value='';save();render();
 }
-async function endTrip(){const T=Date.now();if(!await guardAction('終了',true))return;snap('終了');closeCur(T);S.endMs=T;S.phase='sum';save();render()}
+async function endTrip(){const T=Date.now();if(!await guardAction('終了',true))return;
+  // お迎えから終了までが4時間以上なら、時間が正しいか確かめる（2026-12-26）
+  const dur=Math.floor((T-S.startedMs)/60000);
+  if(dur>=240){const hm=Math.floor(dur/60)+'時間'+(dur%60)+'分';
+    if(!await askConfirm('⚠ お迎え（'+fmtPick(S.startedMs)+'）から今（'+fmtPick(T)+'）まで、'+hm+'です。\n\n正しいですか？\n（終了や出発の押し忘れのときは「戻る」を押して、管理者に連絡してください）','正しい','戻る'))return;
+    S.audit.push({who:S.driver,at:fmt(Date.now()),what:'長時間の確認',from:fmtPick(S.startedMs),to:fmtPick(T),reason:hm+'（正しいを選択）'})}
+  snap('終了');closeCur(T);S.endMs=T;S.phase='sum';save();render()}
 
 function renderNow(){
   const c=cur();if(!c)return;const sec=Math.floor((Date.now()-c.startMs)/1000);
@@ -484,10 +492,20 @@ function render(){
 function load_if_null(){}
 
 // ---- ③の料金（合算・15分単位切捨て・最低1時間・15分ごとに開始時刻の帯）
+// ③外出付き添いの深夜（22時〜6時）は、約款では受けない。管理者の了承があるときだけ例外で進める（2026-12-26 統合管理の部屋の決定）
+function isNight3(ms){const h=new Date(ms).getHours();return h>=22||h<6}
+async function confirmNight3(ms,when,o){
+  o=o||S;
+  if(!o||!o.sv[3]||o.nightOk||!isNight3(ms))return true;
+  const ok=await askConfirm('⚠ 深夜（22時〜6時）は、外出付き添いを受けていません。\n管理者に連絡してください。\n\n（'+when+'：'+fmtPick(ms)+'）\n\n管理者が了承した場合だけ「管理者の了承済み」を選んでください。\n例外のときの③の料金は、早朝・夜間（＋25%）の単価で計算します。','管理者の了承済み','やめる');
+  if(!ok)return false;
+  o.nightOk=true;o.audit.push({who:o.driver,at:fmt(Date.now()),what:'深夜の外出付き添い（例外）',from:'',to:fmtPick(ms),reason:'管理者の了承済み'});if(o===S)save();return true;
+}
 function isHW(d){const w=d.getDay();if(w===0||w===6)return true;const k=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;return HOLIDAYS.includes(k)}
 function band(d){const md=(d.getMonth()+1)*100+d.getDate(),h=d.getHours()+d.getMinutes()/60,c=['day'];
   if(md>=1230||md<=103)c.push('newyear');
-  if(h>=22||h<6)c.push('night');else{if(isHW(d))c.push('holiday');if((h>=6&&h<8)||(h>=18&&h<22))c.push('eve')}
+  // 例外で受けた深夜は、早朝・夜間の単価
+  if(h>=22||h<6)c.push(S&&S.nightOk?'eve':'night');else{if(isHW(d))c.push('holiday');if((h>=6&&h<8)||(h>=18&&h<22))c.push('eve')}
   let b='day';c.forEach(k=>{if(COMP_PCT[k]>COMP_PCT[b])b=k});return{key:b,pct:COMP_PCT[b]}}
 const unitPrice=(b,p)=>Math.ceil(b*(100+p)/1000)*10;
 function compSegs(){return S.items.filter(i=>i.type==='stop'&&i.svc===3).map(i=>({s:i.startMs,e:i.endMs||Date.now()}))}
@@ -646,6 +664,7 @@ async function saveTimeEdit(){
   const diff=Math.abs(nm-base)/60000;
   if(diff>=60&&!(await askConfirm(`⚠ いつもと違う修正です\n\n${fmt(base)} → ${fmt(nm)}（${Math.round(diff)}分の差）\nこのまま修正しますか？`,'修正する','やめる')))return;
   S.audit.push({who:S.driver,at:fmt(Date.now()),what:editTarget.kind==='pickup'?'お迎え時刻':'開始時刻',from:fmt(base),to:fmt(nm),reason:r});
+  if(editTarget.kind==='pickup'&&!(await confirmNight3(nm,'お迎え予定')))return;
   if(editTarget.kind==='pickup')S.pickupMs=nm;else{
     const ix=editTarget.ix;S.items[ix].startMs=nm;if(ix>0)S.items[ix-1].endMs=nm;if(ix===0)S.startedMs=nm;}
   save();closeM();render();
