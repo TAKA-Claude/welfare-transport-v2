@@ -25,6 +25,7 @@ input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing
 .btn{width:100%;border:none;border-radius:14px;padding:16px;font-size:17px;font-weight:800;color:#fff;background:var(--blue);margin-top:8px}
 .btn.green{background:var(--green)}.btn.purple{background:var(--purple)}.btn.gray{background:#8a94a6}.btn.red{background:var(--red)}
 .btn.ghost{background:#fff;color:var(--blue);border:2px solid var(--blue)}
+.meter{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:4px 0 6px}.meter .tile{background:#f4f6fb;border-radius:12px;padding:8px 10px}.meter .tl2{font-size:12px;color:var(--gray);font-weight:700}.meter .v{font-size:36px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.15;white-space:nowrap}.meter .v small{font-size:16px;font-weight:800;margin-left:2px}.meter .dist{background:#eaf1ff;color:var(--blue)}
 .big{font-size:46px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:1px}
 .row{display:flex;justify-content:space-between;padding:7px 0;font-size:14px;border-bottom:1px dashed var(--line)}
 .row:last-child{border:none}
@@ -113,8 +114,8 @@ input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing
 <section id="s-run" class="hide">
  <div id="auto-banner" class="banner hide"></div>
  <div class="card" id="now-card"></div>
- <div class="card"><div class="lab" id="memo-lab">立ち寄り先メモ（次の到着で記録）</div>
-  <input type="text" id="memo" placeholder="例：郵便局／イオン">
+ <div class="card"><div id="memo-wrap"><div class="lab" id="memo-lab">立ち寄り先メモ（次の到着で記録）</div>
+  <input type="text" id="memo" placeholder="例：郵便局／イオン"></div>
   <div id="run-btns"></div></div>
  <div class="card"><div class="lab">これまでの流れ</div><div class="tl" id="tl"></div></div>
 </section>
@@ -446,7 +447,9 @@ function renderNow(){
   const st=S.items.filter(i=>i.type==='stop'&&i.svc===3);
   const tot3=st.reduce((a,i)=>a+Math.floor(((i.endMs||Date.now())-i.startMs)/1000),0);
   document.getElementById('now-card').innerHTML=`<div class="lab">いま</div><div style="font-weight:800;margin-bottom:6px">${title}</div>${(S.moveDetect&&!isLeg)?`<div class="hint" style="background:#fff4d6;border:2px solid #e0a800;border-radius:12px;padding:10px;color:#7a5a00;font-weight:800">🚐 ${fmt(S.moveDetect.sinceMs)} ごろから車の速さで走っています。${isGap?'':'立ち寄りを終了して、'}出発にしますか？<br><button class="btn" style="margin-top:8px" onclick="acceptMove()">出発にする（${fmt(S.moveDetect.sinceMs)}から）</button><button class="btn ghost" style="margin-top:6px" onclick="dismissMove()">まだ走っていない（10分間表示しない）</button></div>`:''}
-   <div class="big">${mmss(sec)}</div>${sec>3*3600?`<div class="hint" style="color:var(--red);font-weight:800">⚠ 3時間を超えています。終了や出発の押し忘れではありませんか？</div>`:''}${(isLeg||(S.sv[1]&&legTotalM()>0))?`<div class="hint"><b>${((c.distM||0)/1000).toFixed(3)} km</b>（全区間 ${(legTotalM()/1000).toFixed(3)} km → 運賃 ${calcFare(legTotalM()).toLocaleString()}円）<br>${gpsMsg}</div>`:''}${S.sv[1]&&nightNow()?`<div class="hint" style="color:#7c3aed;font-weight:800">🌙 夜間の時間帯です（22時〜5時に走った分の運賃に＋20%）</div>`:''}<div class="hint">${fmt(c.startMs)} から　<a href="#" onclick="openTimeEdit('item',${S.items.length-1});return false">開始時刻を直す</a></div>
+   ${(isLeg||(S.sv[1]&&legTotalM()>0))
+      ?`<div class="meter"><div class="tile"><div class="tl2">${isLeg?'この区間の時間':'経過時間'}</div><div class="v">${mmss(sec)}</div></div><div class="tile dist"><div class="tl2">走行距離（全区間）</div><div class="v">${(legTotalM()/1000).toFixed(2)}<small>km</small></div></div></div>`
+      :`<div class="big">${mmss(sec)}</div>`}${sec>3*3600?`<div class="hint" style="color:var(--red);font-weight:800">⚠ 3時間を超えています。終了や出発の押し忘れではありませんか？</div>`:''}${(isLeg||(S.sv[1]&&legTotalM()>0))?`<div class="hint">この区間 ${((c.distM||0)/1000).toFixed(3)} km／全区間 ${(legTotalM()/1000).toFixed(3)} km → 運賃 ${calcFare(legTotalM()).toLocaleString()}円<br>${gpsMsg}</div>`:''}${S.sv[1]&&nightNow()?`<div class="hint" style="color:#7c3aed;font-weight:800">🌙 夜間の時間帯です（22時〜5時に走った分の運賃に＋20%）</div>`:''}<div class="hint">${fmt(c.startMs)} から　<a href="#" onclick="openTimeEdit('item',${S.items.length-1});return false">開始時刻を直す</a></div>
    ${c.svc==='w'?`<div class="hint" style="color:var(--gold);font-weight:800">待機：${Math.floor(sec/60)}分（10分までは無料、超えた分は10分ごとに250円）</div>`:''}${S.sv[3]?`<div class="hint" style="color:var(--purple);font-weight:800">③ 合計 ${Math.floor(tot3/60)}分（立ち寄り${st.length}か所）</div>`:''}`;
 }
 function render(){
@@ -481,7 +484,7 @@ function render(){
     }
     if(S.undo)h+=`<button class="btn ghost" style="border-color:#8a94a6;color:#6b7689" onclick="undoLast()">↩ 直前の操作を元に戻す（${S.undo.label}）</button>`;
     document.getElementById('run-btns').innerHTML=h;
-    document.getElementById('memo').parentElement.classList.toggle('hide',!(S.sv[2]||S.sv[3]));
+    document.getElementById('memo-wrap').classList.toggle('hide',!(S.sv[2]||S.sv[3]));   // メモ欄だけを隠す（ボタンは隠さない）
     document.getElementById('tl').innerHTML=S.items.map((i,ix)=>`<div class="it ${i.type}${ix===S.items.length-1?' now':''}"><b>${i.type==='gap'?'🚶 出発待ち':i.type==='leg'?'🚐 車移動':(i.svc==='w'?'⏳ ':'📍 ')+(i.memo||(i.svc==='w'?'待機':'立ち寄り'))+' <span class="badge b'+(i.svc==='w'?'w':i.svc)+'">'+(i.svc==='w'?'待機':i.svc===3?'③':'②')+'</span>'}</b><div class="t">${fmt(i.startMs)}〜${i.endMs?fmt(i.endMs):'進行中'}</div></div>`).join('');
     renderNow();syncGPS();return;
   }
