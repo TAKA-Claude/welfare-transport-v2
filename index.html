@@ -132,7 +132,11 @@ input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing
    <div style="display:grid;grid-template-columns:1fr 1.4fr;gap:8px"><input type="tel" id="exp-c-amt" placeholder="金額" oninput="renderSum()"><input type="text" id="exp-c-memo" placeholder="メモ（電車代・入場料など）"></div></div>
   <div class="hint" id="exp-none">この利用で入力できる実費はありません（②のみ）</div></div>
  <div class="card"><div class="lab">修正履歴</div><div id="audit" class="hint"></div></div>
- <button class="btn green" onclick="finish()">記録する（本番ではスプレッドシートへ送信）</button>
+ <button class="btn green" id="finish-btn" onclick="finish()">記録する（スプレッドシートへ送る）</button>
+ <div id="send-help" class="card hide" style="margin-top:10px;border:2px solid #e0a800;background:#fff8e1">
+  <div class="hint" style="margin:0 0 6px;color:#7a5a00;font-weight:800">30秒たっても返事がありません。電波のよい所で「送り直す」を押してください。<br>何度押しても、同じ記録が2行になることはありません。</div>
+  <button class="btn" onclick="resendNow()">🔁 送り直す</button>
+  <button class="btn gray" onclick="saveToOutbox()">📥 この端末に保存して、あとで送る</button></div>
 </section>
 </div>
 
@@ -623,10 +627,10 @@ function buildUseRecord(){
   r.mapAll=buildMapsUrl([].concat(...legs.map(l=>l.coords||[])));
   return r;
 }
-async function sendRecord(rec){
-  // 空の項目は送らない／POST（本文）で送る＝日本語でもURLが長くなりすぎない。25秒で打ち切り、端末に保存して再送。
+async function sendRecord(rec,ac){
+  // 空の項目は送らない／POST（本文）で送る＝日本語でもURLが長くなりすぎない。60秒で打ち切り（記録するの画面では30秒で「送り直す」を出す）
   const slim={};Object.keys(rec).forEach(k=>{if(rec[k]!==''&&rec[k]!==null&&rec[k]!==undefined)slim[k]=rec[k]});
-  const ac=new AbortController(),to=setTimeout(()=>ac.abort(),25000);
+  ac=ac||new AbortController();const to=setTimeout(()=>ac.abort(),60000);
   try{
     const res=await fetch(GAS_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(slim),signal:ac.signal});
     const j=await res.json();if(j.result!=='ok')throw new Error(j.error||'save error');return j;
@@ -643,11 +647,44 @@ async function finish(){
   const noEmp=empNoOf(S.driver)?'':'\n\n⚠ '+S.driver+'さんの社員番号が「ドライバー」シートに入っていません（記録はできます）';
   if(!await askConfirm('この内容で記録しますか？\n\n'+S.member+'　お支払い合計 '+(k0.grand||0).toLocaleString()+'円\n（記録したあとは、この画面では直せません）'+noEmp,'記録する','やめる'))return;
   finish.busy=true;
-  const btn=document.querySelector('#sum-card ~ .btn.green, button[onclick="finish()"]');if(btn){btn.disabled=true;btn.textContent='送信中…'}
-  const rec=buildUseRecord();
-  try{await sendRecord(rec);askAlert('スプレッドシートに記録しました');}
-  catch(e){const q=outboxGet();q.push(rec);outboxSet(q);askAlert('通信できなかった（または時間がかかった）ため、この端末に一時保存しました。電波のよい所で次にアプリを開くと自動で再送します。\n（'+S.member+'　'+rec.recordedDate+'）');}
-  S=null;save();finish.busy=false;render();updateOutboxNote();
+  document.getElementById('finish-btn').disabled=true;
+  finish.rec=buildUseRecord();   // 送り直しても同じ記録（同じ記録ID）を送る
+  startSend();
+}
+// ---- 送信の進み具合（2026-12-27）：待っている秒数を出し、30秒を過ぎたら「送り直す」を出す
+let sendSeq=0,sendState=null,sendTimer=null;
+function startSend(){
+  const my=++sendSeq,ac=new AbortController();
+  sendState={ac,start:Date.now()};
+  document.getElementById('send-help').classList.add('hide');
+  clearInterval(sendTimer);updateSendUi();sendTimer=setInterval(updateSendUi,1000);
+  sendRecord(finish.rec,ac).then(()=>{if(my===sendSeq)doneSend('ok')}).catch(()=>{if(my===sendSeq)doneSend('fail')});
+}
+function updateSendUi(){
+  if(!sendState)return;
+  const sec=Math.floor((Date.now()-sendState.start)/1000);
+  document.getElementById('finish-btn').textContent='送信中…（'+sec+'秒）';
+  if(sec>=30)document.getElementById('send-help').classList.remove('hide');
+}
+function resendNow(){ // 今の送信をやめて、同じ記録をもう一度送る
+  if(!sendState)return;
+  try{sendState.ac.abort()}catch(e){}
+  S.audit=S.audit||[];startSend();
+}
+function saveToOutbox(){ // 今の送信をやめて、端末に保存する（次にアプリを開いたとき自動で送る）
+  if(!sendState)return;
+  sendSeq++;try{sendState.ac.abort()}catch(e){}
+  doneSend('fail');
+}
+function doneSend(result){
+  clearInterval(sendTimer);sendTimer=null;sendState=null;
+  document.getElementById('send-help').classList.add('hide');
+  const rec=finish.rec;
+  if(result==='ok')askAlert('スプレッドシートに記録しました');
+  else{const q=outboxGet();if(!q.some(r=>r.tripId===rec.tripId&&r.kind===rec.kind))q.push(rec);outboxSet(q);
+    askAlert('送れなかったため、この端末に一時保存しました。電波のよい所で次にアプリを開くと自動で送ります。\n（'+rec.member+'　'+rec.recordedDate+'）');}
+  const b=document.getElementById('finish-btn');b.disabled=false;b.textContent='記録する（スプレッドシートへ送る）';   // 次の利用で押せるように戻す
+  finish.rec=null;S=null;save();finish.busy=false;render();updateOutboxNote();
 }
 function updateOutboxNote(){const n=outboxGet().length,e=document.getElementById('outbox-note');if(e)e.textContent=n?`⚠ 未送信の記録が${n}件あります（自動で再送します）`:''}
 
