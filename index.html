@@ -157,8 +157,9 @@ input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing
    20261227-1  ①だけの利用で終了ボタンが出ない不具合を直す
    20261227-2  時間と距離を横並びの大きな表示に（知ちゃんの依頼）
    20261227-3  送信の秒数表示、30秒で「送り直す」、記録するボタンを戻す、版の表示を追加
+   20261229-1  位置情報が取れないとき赤い警告と直し方（ブラウザ別）、自動で取り直す、画面に戻ったとき取り直す
 */
-const APP_VERSION='20261227-3';
+const APP_VERSION='20261229-1';
 const KEY='tomonari_v2_trip';
 const GAS_URL='https://script.google.com/macros/s/AKfycbxG7_NC7SdwyvrVe8OBGRy7aKKemRdql-29yiHz_40_FVBNj9PgB8xgZuvZBPK0G6PZeg/exec';
 
@@ -221,14 +222,18 @@ function calcSupportFee(min,zone,kaigo){
 function autoZone(ms){const h=new Date(ms).getHours()+new Date(ms).getMinutes()/60;if(h>=22||h<6)return'night';if((h>=6&&h<8)||(h>=18&&h<22))return'eve';return'day'}
 // GPS（現行アプリと同じ：精度100m以内、3m以上の移動だけ加算）
 let geoId=null,lastPos=null,gpsMsg='GPS取得中...';
+let gpsErr=0,gpsLastFix=0,gpsWatchStart=0,gpsRetryT=null; // gpsErr 1=許可なし 2=位置が取れない 3=時間切れ 9=非対応
 function hav(a,b){const R=6371000,dL=(b.latitude-a.latitude)*Math.PI/180,dN=(b.longitude-a.longitude)*Math.PI/180;
   const x=Math.sin(dL/2)**2+Math.cos(a.latitude*Math.PI/180)*Math.cos(b.latitude*Math.PI/180)*Math.sin(dN/2)**2;return R*2*Math.atan2(Math.sqrt(x),Math.sqrt(1-x))}
 const SPD_COUNT=10/3.6,SPD_DETECT=15/3.6; // 数える速さ（時速10km）／走行検知の速さ（時速15km）
 let fastN=0,fastSince=0;
-function startGPS(){
-  if(geoId!==null)return;lastPos=null;fastN=0;
-  if(!navigator.geolocation){gpsMsg='GPS非対応';return}
+function startGPS(keepLast){
+  if(geoId!==null)return;if(!keepLast)lastPos=null;fastN=0;
+  if(gpsRetryT){clearTimeout(gpsRetryT);gpsRetryT=null}
+  if(!navigator.geolocation){gpsMsg='GPS非対応';gpsErr=9;return}
+  if(!keepLast||!gpsWatchStart)gpsWatchStart=Date.now(); // 取り直しでは、届かない時間を数え直さない
   geoId=navigator.geolocation.watchPosition(pos=>{
+    gpsErr=0;gpsLastFix=Date.now();
     gpsMsg=`GPS受信中 (±${Math.round(pos.coords.accuracy)}m)`;
     const c=S&&S.items&&S.items.length?cur():null;if(!c||S.phase!=='run'||!S.sv[1])return;
     if(pos.coords.accuracy>=100)return;
@@ -246,9 +251,52 @@ function startGPS(){
       }
     }else if(c.type==='leg'){(c.coords=c.coords||[]).push([+here.latitude.toFixed(5),+here.longitude.toFixed(5)]);c.lastRec=0}
     lastPos=here;save();
-  },()=>{gpsMsg='GPS取得失敗'},{enableHighAccuracy:true,maximumAge:1000,timeout:10000});
+  },err=>{
+    const code=(err&&err.code)||2;
+    // 時間切れ・一時的に取れないは、見張りを続ける（止まっている間や、受信の合間に起きることがある）
+    if(code===3||code===2){if(Date.now()-gpsLastFix>10000){gpsErr=2;gpsMsg=code===3?'GPS受信待ち…（電波が弱い）':'GPS取得失敗（位置が取れません）'}return}
+    gpsErr=code;
+    gpsMsg=gpsErr===1?'GPS取得失敗（位置情報が許可されていません）':gpsErr===3?'GPS取得失敗（時間切れ・電波が弱い）':'GPS取得失敗（位置が取れません）';
+    // 自動で取り直す（許可なしは10秒ごと、それ以外は5秒ごと）
+    if(geoId!==null){navigator.geolocation.clearWatch(geoId);geoId=null}
+    if(gpsRetryT)clearTimeout(gpsRetryT);
+    gpsRetryT=setTimeout(()=>{gpsRetryT=null;if(S&&S.phase==='run'&&S.sv&&S.sv[1])startGPS(true)},gpsErr===1?10000:5000);
+    if(S&&S.phase==='run')renderNow();
+  },{enableHighAccuracy:true,maximumAge:1000,timeout:15000});
 }
-function stopGPS(){if(geoId!==null){navigator.geolocation.clearWatch(geoId);geoId=null}lastPos=null}
+function stopGPS(){if(geoId!==null){navigator.geolocation.clearWatch(geoId);geoId=null}if(gpsRetryT){clearTimeout(gpsRetryT);gpsRetryT=null}lastPos=null;gpsErr=0;gpsLastFix=0}
+// 取り直し（それまでの位置は残す）
+function restartGPS(){if(geoId!==null){navigator.geolocation.clearWatch(geoId);geoId=null}startGPS(true);if(S&&S.phase==='run')renderNow()}
+// 位置が届かない時間（秒）
+function gpsSilentSec(){if(geoId===null&&!gpsRetryT&&!gpsErr)return 0;return Math.floor((Date.now()-Math.max(gpsLastFix,gpsWatchStart))/1000)}
+// 画面に戻ったとき、取り直す（iPhoneは裏に回ると止まることがある）
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&S&&S.phase==='run'&&S.sv&&S.sv[1])restartGPS()});
+// 使っているブラウザに合わせた直し方
+function gpsHowTo(){
+  const ua=navigator.userAgent,ios=/iPhone|iPad|iPod/.test(ua),stand=window.navigator.standalone===true;
+  if(ios&&/CriOS/.test(ua))return{name:'Chrome（iPhone）',steps:['設定 → プライバシーとセキュリティ → 位置情報サービス をオン','同じ画面の一覧で「Chrome」→「このAppの使用中」、「正確な位置情報」もオン','Chromeに戻り、下の「ページを読み込み直す」→「許可」']};
+  if(ios&&/FxiOS/.test(ua))return{name:'Firefox（iPhone）',steps:['設定 → プライバシーとセキュリティ → 位置情報サービス をオン','一覧で「Firefox」→「このAppの使用中」、「正確な位置情報」もオン','Firefoxに戻り、下の「ページを読み込み直す」→「許可」']};
+  if(ios&&/EdgiOS/.test(ua))return{name:'Edge（iPhone）',steps:['設定 → プライバシーとセキュリティ → 位置情報サービス をオン','一覧で「Edge」→「このAppの使用中」、「正確な位置情報」もオン','Edgeに戻り、下の「ページを読み込み直す」→「許可」']};
+  if(ios)return{name:stand?'ホーム画面のアプリ（Safari）':'Safari（iPhone）',steps:['設定 → プライバシーとセキュリティ → 位置情報サービス をオン','一覧の「Safariのサイト」→「このAppの使用中」、「正確な位置情報」もオン','設定 → アプリ → Safari →「位置情報」を「確認」か「許可」',stand?'アプリを下からスワイプして完全に閉じ、開き直す →「許可」':'Safariに戻り、下の「ページを読み込み直す」→「許可」']};
+  if(/Android/.test(ua))return{name:'Android',steps:['設定 → 位置情報 をオン','Chromeの右上「︙」→ 設定 → サイトの設定 → 位置情報 で、このサイトを「許可」','下の「ページを読み込み直す」→「許可」']};
+  return{name:'このブラウザ',steps:['ブラウザの設定で、このサイトの位置情報を「許可」にする','下の「ページを読み込み直す」→「許可」']};
+}
+function gpsWarnHtml(){
+  if(!(S&&S.phase==='run'&&S.sv&&S.sv[1]))return'';
+  const silent=gpsSilentSec(),isLeg=cur()&&cur().type==='leg';
+  // 許可なし・非対応はいつでも。位置が取れない・届かないは車で移動中だけ
+  if(!(gpsErr===1||gpsErr===9||(isLeg&&silent>=45)))return'';
+  const why=gpsErr===1?'位置情報が許可されていません。':gpsErr===9?'このブラウザは位置情報に対応していません。':`${silent}秒間、位置が届いていません（電波・GPSが弱いか、許可されていません）。`;
+  const h=gpsHowTo();
+  return `<div style="background:#fde8e8;border:3px solid var(--red);border-radius:14px;padding:12px;margin:8px 0;color:#9b1c1c">
+   <div style="font-size:18px;font-weight:900">⚠ 走行距離を数えられていません</div>
+   <div style="font-weight:800;margin-top:4px">${why}自動で取り直しています。</div>
+   <div style="margin-top:8px;font-weight:700">直し方（${h.name}）※車を停めてから</div>
+   <ol style="margin:4px 0 0 18px;padding:0;font-size:14px;line-height:1.6">${h.steps.map(x=>`<li>${x}</li>`).join('')}</ol>
+   <div style="font-size:13px;margin-top:6px">直るまでの距離は数えられません。終了のときメモに車のメーターの距離を書いてください。</div>
+   <button class="btn red" style="margin-top:8px" onclick="restartGPS()">🔄 もう一度位置を取る</button>
+   <button class="btn ghost" style="margin-top:6px" onclick="location.reload()">ページを読み込み直す（記録は消えません）</button></div>`;
+}
 function syncGPS(){if(S&&S.phase==='run'&&S.sv&&S.sv[1])startGPS();else stopGPS()}
 function legTotalM(){return S.items.reduce((a,i)=>a+(i.distM||0),0)}
 function offLegM(){return S.items.filter(i=>i.type!=='leg').reduce((a,i)=>a+(i.distM||0),0)}
@@ -379,7 +427,10 @@ async function saveCancel(r){
 function tick(){
   if(S&&S.phase==='wait'&&Date.now()>=S.pickupMs)startAt(S.pickupMs,true); // 時刻から数え直す（遅れて開いても予定時刻が起点）
   if(S&&S.phase==='wait'){const d=Math.floor((S.pickupMs-Date.now())/1000);document.getElementById('wait-count').textContent='開始まであと '+mmss(d)}
-  if(S&&S.phase==='run')renderNow();
+  if(S&&S.phase==='run'){
+    if(S.sv&&S.sv[1]&&geoId!==null&&gpsErr!==1&&cur()&&cur().type==='leg'&&Date.now()-Math.max(gpsLastFix,gpsWatchStart)>60000)restartGPS();
+    renderNow();
+  }
 }
 
 // ---- 進行
@@ -458,7 +509,7 @@ function renderNow(){
   const title=isLeg?'🚐 車で移動中（①福祉有償運送）':isGap?'🚶 自費の立ち寄りを終了しました（出発待ち）':`${c.svc==='w'?'⏳ 待機中':'📍 立ち寄り中'}：${c.memo||'（メモなし）'}　<span class="badge b${c.svc==='w'?'w':c.svc}">${c.svc==='w'?'①待機':c.svc===3?'③自費':'②移動支援'}</span>`;
   const st=S.items.filter(i=>i.type==='stop'&&i.svc===3);
   const tot3=st.reduce((a,i)=>a+Math.floor(((i.endMs||Date.now())-i.startMs)/1000),0);
-  document.getElementById('now-card').innerHTML=`<div class="lab">いま</div><div style="font-weight:800;margin-bottom:6px">${title}</div>${(S.moveDetect&&!isLeg)?`<div class="hint" style="background:#fff4d6;border:2px solid #e0a800;border-radius:12px;padding:10px;color:#7a5a00;font-weight:800">🚐 ${fmt(S.moveDetect.sinceMs)} ごろから車の速さで走っています。${isGap?'':'立ち寄りを終了して、'}出発にしますか？<br><button class="btn" style="margin-top:8px" onclick="acceptMove()">出発にする（${fmt(S.moveDetect.sinceMs)}から）</button><button class="btn ghost" style="margin-top:6px" onclick="dismissMove()">まだ走っていない（10分間表示しない）</button></div>`:''}
+  document.getElementById('now-card').innerHTML=`${gpsWarnHtml()}<div class="lab">いま</div><div style="font-weight:800;margin-bottom:6px">${title}</div>${(S.moveDetect&&!isLeg)?`<div class="hint" style="background:#fff4d6;border:2px solid #e0a800;border-radius:12px;padding:10px;color:#7a5a00;font-weight:800">🚐 ${fmt(S.moveDetect.sinceMs)} ごろから車の速さで走っています。${isGap?'':'立ち寄りを終了して、'}出発にしますか？<br><button class="btn" style="margin-top:8px" onclick="acceptMove()">出発にする（${fmt(S.moveDetect.sinceMs)}から）</button><button class="btn ghost" style="margin-top:6px" onclick="dismissMove()">まだ走っていない（10分間表示しない）</button></div>`:''}
    ${(isLeg||(S.sv[1]&&legTotalM()>0))
       ?`<div class="meter"><div class="tile"><div class="tl2">${isLeg?'この区間の時間':'経過時間'}</div><div class="v">${mmss(sec)}</div></div><div class="tile dist"><div class="tl2">走行距離（全区間）</div><div class="v">${(legTotalM()/1000).toFixed(2)}<small>km</small></div></div></div>`
       :`<div class="big">${mmss(sec)}</div>`}${sec>3*3600?`<div class="hint" style="color:var(--red);font-weight:800">⚠ 3時間を超えています。終了や出発の押し忘れではありませんか？</div>`:''}${(isLeg||(S.sv[1]&&legTotalM()>0))?`<div class="hint">この区間 ${((c.distM||0)/1000).toFixed(3)} km／全区間 ${(legTotalM()/1000).toFixed(3)} km → 運賃 ${calcFare(legTotalM()).toLocaleString()}円<br>${gpsMsg}</div>`:''}${S.sv[1]&&nightNow()?`<div class="hint" style="color:#7c3aed;font-weight:800">🌙 夜間の時間帯です（22時〜5時に走った分の運賃に＋20%）</div>`:''}<div class="hint">${fmt(c.startMs)} から　<a href="#" onclick="openTimeEdit('item',${S.items.length-1});return false">開始時刻を直す</a></div>
