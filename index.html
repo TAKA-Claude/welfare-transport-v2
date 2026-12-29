@@ -44,6 +44,10 @@ input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing
 .rv .bt{display:flex;gap:6px;margin-top:8px}.rv .bt button{flex:1;padding:10px 4px;border-radius:10px;border:1.5px solid var(--line);background:#fff;font-weight:800;font-size:13px;color:var(--text)}
 .rv .bt button.go{background:var(--blue);border-color:var(--blue);color:#fff}
 .rv.mine{border-color:var(--blue)}
+.rv .warn{margin-top:6px;background:#fff4d6;border:1.5px solid #e0a800;border-radius:8px;padding:6px 8px;font-size:12px;color:#7a5a00;font-weight:700;line-height:1.5}
+.ch{display:block;border:2px solid var(--line);border-radius:12px;padding:12px;margin-bottom:8px;font-weight:800;font-size:15px}
+.ch small{display:block;font-weight:600;color:var(--gray);font-size:12px;margin-top:2px}
+.ch.on{border-color:var(--blue);background:#eaf1ff}
 .ck{display:flex;gap:8px;flex-wrap:wrap}.ck label{flex:1;min-width:90px;border:2px solid var(--line);border-radius:10px;padding:10px 6px;text-align:center;font-weight:800;font-size:14px}
 .ck input{margin-right:4px}
 .modal .sheet.tall{max-height:92vh;overflow-y:auto;border-radius:20px 20px 0 0}
@@ -114,6 +118,7 @@ input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing
  <button class="btn ghost" onclick="openTimeEdit('pickup')">お迎え時刻を直す</button>
  <button class="btn gray" onclick="startNow()">今すぐ開始する</button>
  <button class="btn red" onclick="openCancel()">利用を取り消す（取消料の計算）</button>
+ <div id="rc-banner" class="banner hide" style="background:#fde8e8;border-color:var(--red);color:#9b1c1c;font-weight:800">予約の取消：連絡の時期と取消料を確かめて、「この内容で取り消す」を押してください。</div>
  <div id="cancel-box" class="card hide" style="margin-top:12px"><div class="lab">取消の連絡</div>
   <select id="c-timing" onchange="calcCancel()"><option value="free">予約時刻の60分前までに連絡あり</option><option value="late">60分前を過ぎてから取消</option><option value="none">連絡なしで不在</option></select>
   <label style="font-size:14px;display:block;margin-top:10px"><input type="checkbox" id="c-waive" onchange="calcCancel()"> 取消料を免除する（やむを得ない事情）</label>
@@ -121,7 +126,8 @@ input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing
   <input id="c-memo" placeholder="メモ（その他やむを得ない事情のときは必須）" style="margin-top:8px">
   <label id="c-bill2-wrap" class="hide" style="font-size:14px;display:block;margin-top:10px"><input type="checkbox" id="c-bill2" onchange="calcCancel()"> ②移動支援の取消料を今回は請求する（既定：請求しない）</label>
   <div id="c-result" style="margin-top:12px"></div>
-  <button class="btn red" onclick="confirmCancel()">この内容で取り消す</button></div>
+  <button class="btn red" onclick="confirmCancel()">この内容で取り消す</button>
+  <button class="btn gray hide" id="rc-back" onclick="backFromResvCancel()">やめる（取り消さない・予約に戻す）</button></div>
 </section>
 
 <!-- ③ 進行 -->
@@ -160,6 +166,7 @@ input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing
  <div class="lab">利用日</div><select id="r-date"></select>
  <div class="lab" style="margin-top:10px">お迎え時刻</div><input type="time" id="r-time" value="10:00" step="300">
  <div class="lab" style="margin-top:10px">担当者（運転する人）</div><select id="r-driver"></select>
+ <div id="r-veh-wrap" class="hide"><div class="lab" style="margin-top:10px">車両</div><select id="r-vehicle"></select></div>
  <div class="lab" style="margin-top:10px">会員</div><select id="r-member" onchange="resvMemberChange()"></select>
  <div class="lab" style="margin-top:10px">サービス（②と③は同時に選べません）</div>
  <div class="ck"><label><input type="checkbox" id="r-sv1" onchange="resvSvc(1)">①運送</label><label><input type="checkbox" id="r-sv2" onchange="resvSvc(2)">②移動支援</label><label><input type="checkbox" id="r-sv3" onchange="resvSvc(3)">③自費</label></div>
@@ -177,6 +184,20 @@ input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing
  <div class="hint">住所・病気や体のことは書かないでください（お店や場所の名前だけ）。</div>
  <button class="btn" id="r-save" onclick="saveResv()">予約を保存する</button>
  <button class="btn gray" onclick="closeResv()">やめる</button>
+ <button class="btn ghost hide" id="r-del" style="border-color:var(--red);color:var(--red);margin-top:18px" onclick="deleteResv()">🗑 この予約を削除する（登録の間違い）</button>
+</div></div>
+
+<div class="modal" id="m-rcancel"><div class="sheet tall">
+ <div class="lab" style="font-size:16px;color:var(--text)">予約を取り消す（会員さんの都合）</div>
+ <div class="hint" id="rc-what" style="font-weight:800;color:var(--text)"></div>
+ <div class="lab" style="margin-top:10px">いつ連絡がありましたか？</div>
+ <label class="ch" id="rc-l-free"><input type="radio" name="rc" value="free"> 🟢 お迎えの60分前までに連絡あり<small>取消料なし</small></label>
+ <label class="ch" id="rc-l-late"><input type="radio" name="rc" value="late"> 🟠 60分前を過ぎてから連絡あり<small>取消料あり（次の画面で免除も選べます）</small></label>
+ <label class="ch" id="rc-l-none"><input type="radio" name="rc" value="none"> 🔴 連絡なしで不在だった<small>取消料あり（次の画面で免除も選べます）</small></label>
+ <div class="hint" id="rc-note"></div>
+ <button class="btn red" onclick="doResvCancel()">次へ</button>
+ <button class="btn gray" onclick="document.getElementById('m-rcancel').classList.remove('show')">やめる</button>
+ <div class="hint">担当者の入力ミスで消したいときは、ここではなく「直す」→「この予約を削除する」です。</div>
 </div></div>
 
 <div class="modal" id="m-edit"><div class="sheet">
@@ -197,8 +218,9 @@ input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing
    20261227-3  送信の秒数表示、30秒で「送り直す」、記録するボタンを戻す、版の表示を追加
    20261229-1  位置情報が取れないとき赤い警告と直し方（ブラウザ別）、自動で取り直す、画面に戻ったとき取り直す
    20261229-2  スケジュール予約（アプリで事前に入力、立ち寄り先も。当日は予約を選んで準備）※コード.gsの更新と予約_v2.gsが必要
+   20261229-3  予約の「取り消す」を1つに（連絡の時期で振り分け）、「直す」の中に削除、重なりの警告（車1台・前後1時間・①だけは1時間）
 */
-const APP_VERSION='20261229-2';
+const APP_VERSION='20261229-3';
 const KEY='tomonari_v2_trip';
 const GAS_URL='https://script.google.com/macros/s/AKfycbxG7_NC7SdwyvrVe8OBGRy7aKKemRdql-29yiHz_40_FVBNj9PgB8xgZuvZBPK0G6PZeg/exec';
 
@@ -249,18 +271,35 @@ function onMemberChange(){const m=MEMBERS.find(x=>x.name===document.getElementBy
   if(m&&('kaigo' in m))document.getElementById('kaigo').checked=['○','◯','あり','有','1','TRUE','true'].includes(String(m.kaigo).trim())}
 // ===== スケジュール予約（2026-12-29）：担当者がアプリで事前に入れる。シート「予約v2」に保存 =====
 const RESV_KEY='tomonari_v2_resv';
-let RESV=[],resvEdit=null,pendingResv=null;
+let RESV=[],resvEdit=null,pendingResv=null,RCFG={vehicles:['1号車'],minOnly1:60,gapMin:60};
 function esc(t){return String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function resvCacheLoad(){try{RESV=JSON.parse(localStorage.getItem(RESV_KEY))||[]}catch(e){RESV=[]}}
-function resvCacheSave(){try{localStorage.setItem(RESV_KEY,JSON.stringify(RESV))}catch(e){}}
+function resvCacheLoad(){try{const c=JSON.parse(localStorage.getItem(RESV_KEY));if(Array.isArray(c))RESV=c;else if(c){RESV=c.list||[];if(c.cfg)RCFG=c.cfg}}catch(e){RESV=[]}}
+function resvCacheSave(){try{localStorage.setItem(RESV_KEY,JSON.stringify({list:RESV,cfg:RCFG}))}catch(e){}}
+// 重なりの判定（サーバーの resvConflicts_ と同じ考え方）
+function resvSpan(r){const [h,m]=String(r.time).split(':').map(Number),s=h*60+m,sv=svList(r.services);return{s,e:s+((sv.includes(2)||sv.includes(3))?(parseInt(r.plannedMin,10)||60):RCFG.minOnly1)}}
+function hm(min){min=((min%1440)+1440)%1440;return String(Math.floor(min/60)).padStart(2,'0')+':'+String(min%60).padStart(2,'0')}
+function resvConflicts(a,list){const out=[],A=resvSpan(a),va=a.vehicle||RCFG.vehicles[0];
+  list.forEach(b=>{if(b.id===a.id||b.date!==a.date)return;const B=resvSpan(b),vb=b.vehicle||RCFG.vehicles[0];
+    if(b.member&&b.member===a.member)out.push(`${b.member}さんの同じ日の予約がもう1件あります（${b.time}）。二重に入れていませんか？`);
+    const sameCar=va===vb,sameDrv=a.driver&&b.driver&&a.driver===b.driver;if(!sameCar&&!sameDrv)return;
+    const who=sameCar?(RCFG.vehicles.length>1?va+'は':'車（1台）は'):a.driver+'さんは',span=b.time+'〜'+hm(B.e);
+    if(A.s<B.e&&B.s<A.e)out.push(`時間が重なっています：${who} ${span} に ${b.member||''}さんの予約があります`);
+    else if(A.s<B.e+RCFG.gapMin&&B.s<A.e+RCFG.gapMin)out.push(`前後の間が${RCFG.gapMin}分ありません：${who} ${span} に ${b.member||''}さんの予約があります`);});
+  return out}
 async function postJson(obj,sec){
   const ac=new AbortController(),to=setTimeout(()=>ac.abort(),(sec||30)*1000);
   try{const r=await fetch(GAS_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(obj),signal:ac.signal});
     const j=await r.json();if(j.result!=='ok')throw new Error(j.error||'error');return j}finally{clearTimeout(to)}
 }
+async function postJsonRaw(obj,sec){ // 警告（result:'warn'）もそのまま返す
+  const ac=new AbortController(),to=setTimeout(()=>ac.abort(),(sec||30)*1000);
+  try{const r=await fetch(GAS_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(obj),signal:ac.signal});return await r.json()}finally{clearTimeout(to)}
+}
 async function loadResv(){
   try{const j=await fetch(GAS_URL+'?action=getReservations').then(r=>r.json());
-    if(j.result!=='ok')throw new Error(j.error||'');RESV=j.reservations||[];resvCacheSave();window.__resvErr='';
+    if(j.result!=='ok')throw new Error(j.error||'');RESV=j.reservations||[];
+    if(Array.isArray(j.vehicles)&&j.vehicles.length)RCFG={vehicles:j.vehicles,minOnly1:+j.minOnly1||60,gapMin:+j.gapMin||60};
+    resvCacheSave();window.__resvErr='';
   }catch(e){resvCacheLoad();window.__resvErr='予約を読み込めませんでした（前に読み込んだ分を表示しています）'}
   renderResv();
 }
@@ -279,8 +318,9 @@ function renderResv(){
     const sv={};svList(r.services).forEach(i=>sv[i]=1);const can=dOff(r.date)<=1;
     h+=`<div class="rv${r.driver===me?' mine':''}"><span class="t">${esc(r.time)}</span><span class="m">${esc(r.member)}</span>
      <div style="margin-top:4px">${svcBadges(sv)}</div>
-     <div class="s">担当：${esc(r.driver||'未定')}${sv[1]?'／'+esc(r.oneway||'往復'):''}${(r.stops||[]).length?'<br>立ち寄り：'+r.stops.map(esc).join(' → '):''}${r.memo?'<br>メモ：'+esc(r.memo):''}</div>
-     <div class="bt"><button class="go" onclick="useResv('${esc(r.id)}')"${can?'':' disabled style="opacity:.4"'}>この予約で準備</button><button onclick="openResvForm('${esc(r.id)}')">直す</button><button onclick="dropResv('${esc(r.id)}')">取りやめ</button></div></div>`;
+     <div class="s">担当：${esc(r.driver||'未定')}${RCFG.vehicles.length>1?'／'+esc(r.vehicle||RCFG.vehicles[0]):''}${sv[1]?'／'+esc(r.oneway||'往復'):''}${(r.stops||[]).length?'<br>立ち寄り：'+r.stops.map(esc).join(' → '):''}${r.memo?'<br>メモ：'+esc(r.memo):''}</div>
+     ${(()=>{const w=resvConflicts(r,list);return w.length?`<div class="warn">⚠ 重なり<br>${w.map(esc).join('<br>')}</div>`:''})()}
+     <div class="bt"><button class="go" onclick="useResv('${esc(r.id)}')"${can?'':' disabled style="opacity:.4"'}>この予約で準備</button><button onclick="openResvForm('${esc(r.id)}')">直す</button><button onclick="openResvCancel('${esc(r.id)}')" style="color:var(--red)">取り消す</button></div></div>`;
   });
   el.innerHTML=h+'<div class="hint">「この予約で準備」は、当日か前日に押せます。</div>';
 }
@@ -293,6 +333,9 @@ function openResvForm(id){
   const dn=[...document.getElementById('driver').options].map(o=>o.value),mn=[...document.getElementById('member').options].map(o=>o.value);
   fillSel('r-driver',dn,r?r.driver:document.getElementById('driver').value);
   fillSel('r-member',mn,r?r.member:document.getElementById('member').value);
+  fillSel('r-vehicle',RCFG.vehicles,r?(r.vehicle||RCFG.vehicles[0]):RCFG.vehicles[0]);
+  document.getElementById('r-veh-wrap').classList.toggle('hide',RCFG.vehicles.length<2);
+  document.getElementById('r-del').classList.toggle('hide',!r);
   document.getElementById('r-time').value=r?r.time:'10:00';
   const sv=r?svList(r.services):[];[1,2,3].forEach(i=>document.getElementById('r-sv'+i).checked=sv.includes(i));
   document.getElementById('r-oneway').value=r&&r.oneway==='片道だけ'?'片道だけ':'往復';
@@ -322,34 +365,79 @@ async function saveResv(){
   const body={action:'saveReservation',id:resvEdit||'',date:g('r-date').value,time:g('r-time').value,driver:g('r-driver').value,member,memberNo:m.no||'',
     services:sv.join(','),oneway:sv.includes(1)?g('r-oneway').value:'',pickup:sv.includes(1)&&g('r-pickup').checked?'あり':'',wheel:sv.includes(1)&&g('r-wheel').checked?'あり':'',
     kaigo:(sv.includes(2)||sv.includes(3))&&g('r-kaigo').checked?'あり':'',plannedMin:(sv.includes(2)||sv.includes(3))?g('r-planned').value:'',
-    stops:[...g('r-stops').querySelectorAll('input')].map(i=>i.value.trim()).filter(Boolean),memo:g('r-memo').value.trim(),enteredBy:document.getElementById('driver').value};
+    stops:[...g('r-stops').querySelectorAll('input')].map(i=>i.value.trim()).filter(Boolean),memo:g('r-memo').value.trim(),enteredBy:document.getElementById('driver').value,
+    vehicle:g('r-vehicle').value||RCFG.vehicles[0]};
   const b=g('r-save');b.disabled=true;b.textContent='保存中…';
-  try{await postJson(body);closeResv();await loadResv();askAlert((resvEdit?'予約を直しました':'予約を保存しました')+'\n'+dLabel(body.date)+' '+body.time+'　'+member)}
+  try{
+    let j=await postJsonRaw(body);
+    if(j.result==='warn'){
+      if(!await askConfirm('⚠ 重なりがあります\n\n'+j.warnings.map(w=>'・'+w).join('\n')+'\n\nそれでも保存しますか？','それでも保存する','戻って直す')){b.disabled=false;b.textContent='予約を保存する';return}
+      body.force=true;j=await postJsonRaw(body);
+    }
+    if(j.result!=='ok')throw new Error(j.error||'error');
+    closeResv();await loadResv();askAlert((resvEdit?'予約を直しました':'予約を保存しました')+'\n'+dLabel(body.date)+' '+body.time+'　'+member)}
   catch(e){b.disabled=false;b.textContent='予約を保存する';askAlert('保存できませんでした。電波のよい所でもう一度「予約を保存する」を押してください。\n（'+String(e&&e.message||e)+'）')}
 }
-async function dropResv(id){
-  const r=RESV.find(x=>x.id===id);if(!r)return;
-  if(!await askConfirm(dLabel(r.date)+' '+r.time+'　'+r.member+'\nこの予約を取りやめますか？\n\n※当日の取消で取消料の計算が必要なときは、取りやめではなく「この予約で準備」→「利用を取り消す」を使ってください。','取りやめる','やめる'))return;
-  try{await postJson({action:'cancelReservation',id,by:document.getElementById('driver').value});await loadResv();askAlert('予約を取りやめました')}
-  catch(e){askAlert('取りやめを保存できませんでした。電波のよい所でもう一度押してください。')}
+// 担当者の登録の間違い：まるごと削除（記録は作らない。シートの行は残し、状態を「削除（登録の間違い）」にする）
+async function deleteResv(){
+  const r=RESV.find(x=>x.id===resvEdit);if(!r)return;
+  if(!await askConfirm(r.member+'さん　'+dLabel(r.date)+' '+r.time+'\nこの予約を削除します。\n\n登録の間違いのときだけ使ってください。\n会員さんからの取消は、一覧の「取り消す」です。','削除する','やめる'))return;
+  try{await postJson({action:'cancelReservation',id:r.id,reason:'delete',by:document.getElementById('driver').value});closeResv();await loadResv();askAlert('予約を削除しました')}
+  catch(e){askAlert('削除できませんでした。電波のよい所でもう一度押してください。\n（'+String(e&&e.message||e)+'）')}
 }
+// 会員さんの都合の取消：連絡の時期を1つ選ぶ
+let rcId=null;
+function resvPickMs(r){const [h,m]=r.time.split(':').map(Number),d=new Date(dMs(r.date));d.setHours(h,m,0,0);return d.getTime()}
+function openResvCancel(id){
+  const r=RESV.find(x=>x.id===id);if(!r)return;rcId=id;
+  document.getElementById('rc-what').textContent=r.member+'さん　'+dLabel(r.date)+' '+r.time;
+  const pm=resvPickMs(r),now=Date.now(),def=now<=pm-3600e3?'free':now<pm?'late':'none';
+  document.querySelectorAll('input[name=rc]').forEach(x=>{x.checked=x.value===def;x.onchange=rcUi});rcUi();
+  document.getElementById('m-rcancel').classList.add('show');
+}
+function rcUi(){const v=(document.querySelector('input[name=rc]:checked')||{}).value,r=RESV.find(x=>x.id===rcId);
+  ['free','late','none'].forEach(k=>document.getElementById('rc-l-'+k).classList.toggle('on',k===v));
+  document.getElementById('rc-note').textContent=!r?'':v==='free'&&dOff(r.date)>0?'前日までの連絡なので、予約を消すだけです（記録は作りません）。':'次の画面で取消料を確かめて、取消を記録します'+(v==='free'?'（取消料0円）':'')+'。'}
+async function doResvCancel(){
+  const v=(document.querySelector('input[name=rc]:checked')||{}).value,r=RESV.find(x=>x.id===rcId);if(!r||!v)return;
+  if(v==='free'&&dOff(r.date)>0){ // 前日までの連絡：予約を消すだけ
+    if(!await askConfirm(r.member+'さん　'+dLabel(r.date)+' '+r.time+'\nこの予約を取り消します（取消料なし・記録なし）。よろしいですか？','取り消す','やめる'))return;
+    try{await postJson({action:'cancelReservation',id:r.id,by:document.getElementById('driver').value});document.getElementById('m-rcancel').classList.remove('show');await loadResv();askAlert('予約を取り消しました')}
+    catch(e){askAlert('取り消せませんでした。電波のよい所でもう一度押してください。\n（'+String(e&&e.message||e)+'）')}
+    return;
+  }
+  // 当日の連絡・取消料あり：取消料の画面を開く（記録すると予約は「取消（記録あり）」になる）
+  if(S){askAlert('いま進行中の利用があります。終わってから取り消してください。');return}
+  document.getElementById('m-rcancel').classList.remove('show');
+  if(!applyResvToForm(r))return;
+  const ns=buildNs(resvPickMs(r));ns.resvId=r.id;ns.planStops=r.stops||[];ns.fromResvCancel=true;
+  S=ns;save();render();
+  document.getElementById('c-timing').value=v;document.getElementById('c-waive').checked=false;document.getElementById('c-reason').value='';document.getElementById('c-memo').value='';
+  openCancel();
+}
+function backFromResvCancel(){document.getElementById('cancel-box').classList.add('hide');S=null;save();render()}
 async function useResv(id){
   const r=RESV.find(x=>x.id===id);if(!r)return;const o=dOff(r.date);
   if(o>1){askAlert('この予約は '+dLabel(r.date)+' です。当日か前日に「この予約で準備」を押してください。');return}
-  const g=id=>document.getElementById(id);
-  if([...g('member').options].every(x=>x.value!==r.member)){askAlert('会員「'+r.member+'」が名簿にありません。「会員」シートを確認してください。');return}
+  if(!applyResvToForm(r))return;
+  pendingResv={id:r.id,member:r.member,stops:(r.stops||[]).slice()};
+  const sv={};svList(r.services).forEach(i=>sv[i]=1);
+  const names=[sv[1]&&'①福祉有償運送',sv[2]&&'②移動支援',sv[3]&&'③保険外（自費）'].filter(Boolean).join('＋');
+  if(await askConfirm(dLabel(r.date)+' '+r.time+'　'+r.member+'\n'+names+((r.stops||[]).length?'\n立ち寄り：'+r.stops.join(' → '):'')+'\n\nこの内容で待機しますか？\n（変えたいときは「やめる」を押し、下で直してから「この内容で待機する」）','待機する','やめる'))reserve();
+  else window.scrollTo({top:document.getElementById('sv1').getBoundingClientRect().top+window.scrollY-80,behavior:'smooth'});
+}
+// 予約の内容を受付画面に入れる（できなければ false）
+function applyResvToForm(r){
+  const g=id=>document.getElementById(id),o=dOff(r.date);
+  if([...g('member').options].every(x=>x.value!==r.member)){askAlert('会員「'+r.member+'」が名簿にありません。「会員」シートを確認してください。');return false}
   if([...g('driver').options].some(x=>x.value===r.driver))g('driver').value=r.driver;
   g('member').value=r.member;
   [1,2,3].forEach(i=>sel[i]=false);svList(r.services).forEach(i=>toggleSvc(i));
   setTrip(r.oneway==='片道だけ');
   g('opt-pickup').checked=!!r.pickup;g('opt-wheel').checked=!!r.wheel;g('kaigo').checked=r.kaigo==='あり';
   if(r.plannedMin&&[...g('planned').options].some(x=>x.value===String(r.plannedMin)))g('planned').value=String(r.plannedMin);
-  g('pickup').value=r.time;setPickDay(o);
-  pendingResv={id:r.id,member:r.member,stops:(r.stops||[]).slice()};
-  const sv={};svList(r.services).forEach(i=>sv[i]=1);
-  const names=[sv[1]&&'①福祉有償運送',sv[2]&&'②移動支援',sv[3]&&'③保険外（自費）'].filter(Boolean).join('＋');
-  if(await askConfirm(dLabel(r.date)+' '+r.time+'　'+r.member+'\n'+names+((r.stops||[]).length?'\n立ち寄り：'+r.stops.join(' → '):'')+'\n\nこの内容で待機しますか？\n（変えたいときは「やめる」を押し、下で直してから「この内容で待機する」）','待機する','やめる'))reserve();
-  else window.scrollTo({top:document.getElementById('sv1').getBoundingClientRect().top+window.scrollY-80,behavior:'smooth'});
+  g('pickup').value=r.time;setPickDay(Math.max(0,Math.min(1,o)));
+  return true;
 }
 const FARE={base15:900,base15Kaigo:1250,unitMin:15,minUnits:4};
 const WAIT={thresh:10,unit:250};
@@ -507,13 +595,16 @@ async function reserve(){
     const n=pm+864e5;
     if(await askConfirm('お迎え時刻 '+fmt(pm)+' は、今日だともう過ぎています。\n\n翌日 '+mdw(n)+' '+fmt(n)+' のお迎えにしますか？\n（「今日のまま」にすると、すぐにカウントが始まります）','翌日にする','今日のまま')){pm=n;setPickDay(1)}
   }
-  const ns={phase:'wait',driver:document.getElementById('driver').value,member:document.getElementById('member').value,
-     sv:{...sel},oneway:onewayMode,kaigo:(sel[2]||sel[3])&&document.getElementById('kaigo').checked,plannedMin:parseInt(document.getElementById('planned').value,10),opts:{pickup:sel[1]&&document.getElementById('opt-pickup').checked,wheel:sel[1]&&document.getElementById('opt-wheel').checked,night:false},burden:(()=>{const b=(MEMBERS.find(x=>x.name===document.getElementById('member').value)||{}).burden;return (typeof b==='number')?b:10})(),
-     pickupMs:pm,startedMs:null,autoStarted:false,items:[],audit:[],expense:{amount:0,memo:''},endMs:null};
+  const ns=buildNs(pm);
   if(!await confirmNight3(ns.pickupMs,'お迎え予定',ns))return;   // 確認が済むまで予約を確定しない
   if(pendingResv&&pendingResv.member===ns.member){ns.resvId=pendingResv.id;ns.planStops=pendingResv.stops||[]}   // スケジュール予約から準備したとき
   pendingResv=null;
   S=ns;save();setPickDay(0);render();
+}
+function buildNs(pm){
+  return {phase:'wait',driver:document.getElementById('driver').value,member:document.getElementById('member').value,
+     sv:{...sel},oneway:onewayMode,kaigo:(sel[2]||sel[3])&&document.getElementById('kaigo').checked,plannedMin:parseInt(document.getElementById('planned').value,10),opts:{pickup:sel[1]&&document.getElementById('opt-pickup').checked,wheel:sel[1]&&document.getElementById('opt-wheel').checked,night:false},burden:(()=>{const b=(MEMBERS.find(x=>x.name===document.getElementById('member').value)||{}).burden;return (typeof b==='number')?b:10})(),
+     pickupMs:pm,startedMs:null,autoStarted:false,items:[],audit:[],expense:{amount:0,memo:''},endMs:null};
 }
 function startAt(ms,auto){
   S.phase='run';S.startedMs=ms;S.autoStarted=auto;S.dseg=[];
@@ -555,7 +646,7 @@ function confirmCancel(){
   if(r.waive&&document.getElementById('c-reason').value.startsWith('その他')&&!document.getElementById('c-memo').value.trim()){askAlert('「その他やむを得ない事情」のときはメモを入れてください');return}
   saveCancel(r);
   askAlert('取消を記録しました\n明細2：'+r.csvT+'円　明細8：'+(r.csvC+(r.bill2?r.fee2:0))+'円'+(S.sv[2]?'\n②移動支援：予定自己負担'+r.plan2+'円／取消料'+r.fee2+'円（'+(r.bill2?'請求する':'記録のみ・請求しない')+'）':'')+(r.waive?'\n免除：'+document.getElementById('c-reason').value:''));
-  S=null;save();render();setTimeout(loadResv,3000);
+  document.getElementById('cancel-box').classList.add('hide');S=null;save();render();setTimeout(loadResv,3000);
 }
 function cancelAll(){openCancel()}
 async function saveCancel(r){
@@ -571,7 +662,7 @@ async function saveCancel(r){
   try{await sendRecord(rec)}catch(e){const q=outboxGet();q.push(rec);outboxSet(q);updateOutboxNote()}
 }
 function tick(){
-  if(S&&S.phase==='wait'&&Date.now()>=S.pickupMs)startAt(S.pickupMs,true); // 時刻から数え直す（遅れて開いても予定時刻が起点）
+  if(S&&S.phase==='wait'&&!S.fromResvCancel&&Date.now()>=S.pickupMs)startAt(S.pickupMs,true); // 時刻から数え直す（遅れて開いても予定時刻が起点）
   if(S&&S.phase==='wait'){const d=Math.floor((S.pickupMs-Date.now())/1000);document.getElementById('wait-count').textContent='開始まであと '+mmss(d)}
   if(S&&S.phase==='run'){
     if(S.sv&&S.sv[1]&&geoId!==null&&gpsErr!==1&&cur()&&cur().type==='leg'&&Date.now()-Math.max(gpsLastFix,gpsWatchStart)>60000)restartGPS();
@@ -665,7 +756,11 @@ function render(){
   load_if_null();
   if(!S){show('setup');document.getElementById('hd-sub').textContent='新規';return}
   document.getElementById('hd-sub').textContent=S.member;
-  if(S.phase==='wait'){show('wait');document.getElementById('wait-time').textContent=fmtPick(S.pickupMs);document.getElementById('wait-svcs').innerHTML=svcBadges(S.sv);return}
+  if(S.phase==='wait'){show('wait');document.getElementById('wait-time').textContent=fmtPick(S.pickupMs);document.getElementById('wait-svcs').innerHTML=svcBadges(S.sv);
+    const rc=!!S.fromResvCancel;document.getElementById('rc-banner').classList.toggle('hide',!rc);document.getElementById('rc-back').classList.toggle('hide',!rc);
+    document.querySelectorAll('#s-wait > .banner:not(#rc-banner), #s-wait > button').forEach(e=>e.classList.toggle('hide',rc));
+    if(rc)document.getElementById('cancel-box').classList.remove('hide');
+    return}
   if(S.phase==='run'){
     show('run');
     const b=document.getElementById('auto-banner');
