@@ -239,8 +239,10 @@ input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing
    20261230-1  画面ロックから戻った直後に警告が一瞬出る不具合、立ち寄り後のGPSのブレで「走っています」が出る不具合、走行中は画面を消さない
    20261231-1  画面を消さない機能が効かない端末（iPhoneのChromeなど）向けに、見えない無音の動画で画面を消さない予備の仕組み
    20261231-2  予備の動画を、タイトルの左の小さな車（中央→右→中央→左）に。走行中だけ動き、位置が取れないときは灰色
+   20261231-3  走行中に画面が消えた（ロック・ほかのアプリ）ら、戻ったときに黄色の警告を出し、時間と直線の距離を修正履歴に残す
+   20261231-4  画面が消えていた時間の合計と、直線で足した距離の合計を、記録v2の専用の列に送る（コード.gsの更新が必要）
 */
-const APP_VERSION='20261231-2';
+const APP_VERSION='20261231-4';
 const KEY='tomonari_v2_trip';
 const GAS_URL='https://script.google.com/macros/s/AKfycbxG7_NC7SdwyvrVe8OBGRy7aKKemRdql-29yiHz_40_FVBNj9PgB8xgZuvZBPK0G6PZeg/exec';
 
@@ -513,6 +515,10 @@ function startGPS(keepLast){
   if(!keepLast||!gpsWatchStart)gpsWatchStart=Date.now(); // 取り直しでは、届かない時間を数え直さない
   geoId=navigator.geolocation.watchPosition(pos=>{
     gpsErr=0;gpsLastFix=Date.now();
+    if(S&&S.gapPending!=null&&S.gapFrom&&S.audit[S.gapPending]){ // 画面が消えていた間に動いた分（消えたときの場所から、戻って最初の位置まで・直線）
+      const dk=hav(S.gapFrom,{latitude:pos.coords.latitude,longitude:pos.coords.longitude})/1000;S.gapFrom=null;
+      S.audit[S.gapPending].reason+=`（直線 ${dk.toFixed(2)} km）`;S.gapKm=(S.gapKm||0)+dk;   // 合計（記録v2の「直線で足した距離(km)」）if(S.gapWarn)S.gapWarn.km=dk;S.gapPending=null;save();
+    }
     gpsMsg=`GPS受信中 (±${Math.round(pos.coords.accuracy)}m)`;
     const c=S&&S.items&&S.items.length?cur():null;if(!c||S.phase!=='run'||!S.sv[1])return;
     if(pos.coords.accuracy>=100)return;
@@ -556,7 +562,34 @@ function restartGPS(){if(geoId!==null){navigator.geolocation.clearWatch(geoId);g
 // 位置が届かない時間（秒）
 function gpsSilentSec(){if(geoId===null&&!gpsRetryT&&!gpsErr)return 0;return Math.floor((Date.now()-Math.max(gpsLastFix,gpsWatchStart,gpsResumeAt))/1000)}
 // 画面に戻ったとき、取り直す（iPhoneは裏に回ると止まることがある）
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible')return;gpsResumeAt=Date.now();wakeOn();if(S&&S.phase==='run'&&S.sv&&S.sv[1])restartGPS()});
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState!=='visible'){gapStart(Date.now());return}
+  gpsResumeAt=Date.now();gapEnd(Date.now());wakeOn();if(S&&S.phase==='run'&&S.sv&&S.sv[1])restartGPS()});
+// ---- 走行中に画面が消えた（ロック・ほかのアプリ）ときの記録と、戻ったときの警告（20261231-3）
+// 画面を消す前に止めることはできない（iPhoneの決まり）ので、戻ったときに知らせて、修正履歴に残す
+const GAP_MIN_SEC=15; // これより短いときは知らせない
+function gapStart(ms){if(S&&S.phase==='run'&&S.sv&&S.sv[1]&&!S.hiddenAt){S.hiddenAt=ms;S.hiddenPos=lastPos?{latitude:lastPos.latitude,longitude:lastPos.longitude}:null;save()}}
+function gapEnd(ms){
+  if(!(S&&S.phase==='run'&&S.hiddenAt))return;
+  const from=S.hiddenAt,sec=Math.round((ms-from)/1000);S.hiddenAt=null;
+  if(sec>=GAP_MIN_SEC&&S.sv&&S.sv[1]){
+    const len=sec>=60?Math.floor(sec/60)+'分'+(sec%60?(sec%60)+'秒':''):sec+'秒';
+    S.audit.push({who:S.driver,at:fmt(ms),what:'走行中に画面が消えていた',from:fmt(from),to:fmt(ms),reason:len+'・その間の距離は直線で足す'});
+    S.hiddenSec=(S.hiddenSec||0)+sec;   // 1回の運行の合計（記録v2の「画面が消えていた時間(分)」）
+    S.gapWarn={from,to:ms,len,idx:S.audit.length-1};S.gapPending=S.hiddenPos?S.audit.length-1:null;S.gapFrom=S.hiddenPos;
+  }
+  S.hiddenPos=null;
+  save();if(S.phase==='run')renderNow();
+}
+function gapOk(){if(S){S.gapWarn=null;save();renderNow()}}
+function gapWarnHtml(){
+  const g=S&&S.gapWarn;if(!g)return'';
+  return `<div style="background:#fff4d6;border:3px solid #e0a800;border-radius:14px;padding:12px;margin:8px 0;color:#6b4e00">
+   <div style="font-size:17px;font-weight:900">⚠ 画面が消えていました（${fmt(g.from).slice(-5)}〜${fmt(g.to).slice(-5)}・${g.len}${g.km!=null?'・直線 '+g.km.toFixed(2)+' km':''}）</div>
+   <div style="font-weight:700;margin-top:4px;line-height:1.6">その間は位置が取れないため、距離は直線で足しています（実際の道のりより短くなることがあります）。走行中は、画面を消したり、ほかのアプリに切り替えたりしないでください。</div>
+   <div style="font-size:13px;margin-top:4px">修正履歴に残しました。</div>
+   <button class="btn" style="margin-top:8px;background:#e0a800" onclick="gapOk()">分かった</button></div>`;
+}
 // ---- 走行中は画面を消さない（対応している端末だけ。画面がロックされると、iPhoneは位置を止めるため）
 let wakeLock=null,wakeState='',wakeTry=0;
 async function wakeOn(){
@@ -755,7 +788,7 @@ async function saveCancel(r){
 function tick(){
   if(S&&S.phase==='wait'&&!S.fromResvCancel&&Date.now()>=S.pickupMs)startAt(S.pickupMs,true); // 時刻から数え直す（遅れて開いても予定時刻が起点）
   if(S&&S.phase==='wait'){const d=Math.floor((S.pickupMs-Date.now())/1000);document.getElementById('wait-count').textContent='開始まであと '+mmss(d)}
-  {const nw=Date.now();if(nw-lastTickMs>5000)gpsResumeAt=nw;lastTickMs=nw}
+  {const nw=Date.now();if(nw-lastTickMs>5000){gpsResumeAt=nw;if(S&&!S.hiddenAt&&nw-lastTickMs>=GAP_MIN_SEC*1000){gapStart(lastTickMs);gapEnd(nw)}}lastTickMs=nw}
   if(S&&S.phase==='run'){
     if(S.sv&&S.sv[1]&&((!wakeLock&&wakeState!=='none')||!nsOn))wakeOn();
     if(S.sv&&S.sv[1]&&geoId!==null&&gpsErr!==1&&cur()&&cur().type==='leg'&&Date.now()-Math.max(gpsLastFix,gpsWatchStart)>60000)restartGPS();
@@ -841,7 +874,7 @@ function renderNow(){
   const tot3=st.reduce((a,i)=>a+Math.floor(((i.endMs||Date.now())-i.startMs)/1000),0);
   if(S.phase!=='run')wakeOff();
   carUi();
-  document.getElementById('now-card').innerHTML=`${gpsWarnHtml()}<div class="lab">いま</div><div style="font-weight:800;margin-bottom:6px">${title}</div>${(S.moveDetect&&!isLeg)?`<div class="hint" style="background:#fff4d6;border:2px solid #e0a800;border-radius:12px;padding:10px;color:#7a5a00;font-weight:800">🚐 ${fmt(S.moveDetect.sinceMs)} ごろから車の速さで走っています。${isGap?'':'立ち寄りを終了して、'}出発にしますか？<br><button class="btn" style="margin-top:8px" onclick="acceptMove()">出発にする（${fmt(S.moveDetect.sinceMs)}から）</button><button class="btn ghost" style="margin-top:6px" onclick="dismissMove()">まだ走っていない（10分間表示しない）</button></div>`:''}
+  document.getElementById('now-card').innerHTML=`${gpsWarnHtml()}${gapWarnHtml()}<div class="lab">いま</div><div style="font-weight:800;margin-bottom:6px">${title}</div>${(S.moveDetect&&!isLeg)?`<div class="hint" style="background:#fff4d6;border:2px solid #e0a800;border-radius:12px;padding:10px;color:#7a5a00;font-weight:800">🚐 ${fmt(S.moveDetect.sinceMs)} ごろから車の速さで走っています。${isGap?'':'立ち寄りを終了して、'}出発にしますか？<br><button class="btn" style="margin-top:8px" onclick="acceptMove()">出発にする（${fmt(S.moveDetect.sinceMs)}から）</button><button class="btn ghost" style="margin-top:6px" onclick="dismissMove()">まだ走っていない（10分間表示しない）</button></div>`:''}
    ${(isLeg||(S.sv[1]&&legTotalM()>0))
       ?`<div class="meter"><div class="tile"><div class="tl2">${isLeg?'この区間の時間':'経過時間'}</div><div class="v">${mmss(sec)}</div></div><div class="tile dist"><div class="tl2">走行距離（全区間）</div><div class="v">${(legTotalM()/1000).toFixed(2)}<small>km</small></div></div></div>`
       :`<div class="big">${mmss(sec)}</div>`}${sec>3*3600?`<div class="hint" style="color:var(--red);font-weight:800">⚠ 3時間を超えています。終了や出発の押し忘れではありませんか？</div>`:''}${(isLeg||(S.sv[1]&&legTotalM()>0))?`<div class="hint">この区間 ${((c.distM||0)/1000).toFixed(3)} km／全区間 ${(legTotalM()/1000).toFixed(3)} km → 運賃 ${calcFare(legTotalM()).toLocaleString()}円<br>${gpsMsg}</div>${wakeHint()}`:''}${S.sv[1]&&nightNow()?`<div class="hint" style="color:#7c3aed;font-weight:800">🌙 夜間の時間帯です（22時〜5時に走った分の運賃に＋20%）</div>`:''}<div class="hint">${fmt(c.startMs)} から　<a href="#" onclick="openTimeEdit('item',${S.items.length-1});return false">開始時刻を直す</a></div>
@@ -1017,6 +1050,7 @@ function buildUseRecord(){
   const ippan=(k.t1||0)+(k.expT||0);                       // 一般社団法人分（①＋運送の実費）
   const kabu=(sp.user||0)+(k.c3||0)+(k.expC||0);           // 株式会社分（②利用者負担＋③＋付き添いの実費）
   Object.assign(r,{startTime:fmt(S.startedMs),endTime:fmt(S.endMs),
+    hiddenMin:S.sv[1]?Math.round((S.hiddenSec||0)/6)/10:'',gapKm:S.sv[1]?Math.round((S.gapKm||0)*1000)/1000:'',
     km:d1.km??'',legs:d1.legs??'',baseFare:d1.baseFare??'',nightAdd:d1.nightAdd??'',pickupFee:d1.pickup??'',wheelFee:d1.wheel??'',waitMin:d1.waitMin??'',waitFee:d1.waitFee??'',fare1Total:S.sv[1]?k.t1:'',
     expT:k.expT||0,expTMemo:k.expTMemo||'',
     min2:sp.min??'',zone2:sp.zone??'',base2:sp.base??'',zoneAdd2:sp.zoneAdd??'',total2:sp.total??'',user2:sp.user??'',city2:sp.city??'',burden:sp.burden??'',
