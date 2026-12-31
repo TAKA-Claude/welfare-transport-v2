@@ -69,7 +69,7 @@ input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing
 #dlg .row2{display:flex;gap:10px}#dlg .row2 button{flex:1;padding:14px;border-radius:12px;font-size:16px;font-weight:800;border:2px solid #cbd5e1;background:#fff;color:#334155}
 #dlg .row2 button.ok{background:#2563eb;border-color:#2563eb;color:#fff}
 </style></head><body>
-<header><span>🚐 ともなり メーター v2<br><small id="hd-sub">プロトタイプ</small> <small id="hd-admin" class="hide" style="background:#e14343;color:#fff;border-radius:6px;padding:1px 6px;font-weight:800">管理者</small></span><span class="sync-badge checking" id="sync-badge" onclick="showSyncErr()"><span class="sync-dot"></span><span id="sync-label">連動確認中</span></span></header>
+<header><span><span id="hd-car">🚐</span><video id="hd-car-vid" class="hide" playsinline webkit-playsinline muted loop preload="auto" aria-hidden="true" tabindex="-1" style="width:56px;height:28px;border-radius:8px;vertical-align:middle;background:#fff;margin-right:4px;pointer-events:none"></video> ともなり メーター v2<br><small id="hd-sub">プロトタイプ</small> <small id="hd-admin" class="hide" style="background:#e14343;color:#fff;border-radius:6px;padding:1px 6px;font-weight:800">管理者</small></span><span class="sync-badge checking" id="sync-badge" onclick="showSyncErr()"><span class="sync-dot"></span><span id="sync-label">連動確認中</span></span></header>
 <div id="outbox-note" style="color:#c2410c;font-size:13px;font-weight:700;padding:4px 14px"></div>
 <div class="wrap">
 
@@ -237,8 +237,10 @@ input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing
    20261229-3  予約の「取り消す」を1つに（連絡の時期で振り分け）、「直す」の中に削除、重なりの警告（車1台・前後1時間・①だけは1時間）
    20261229-4  管理者モード（暗証番号）、直せるのは担当者・入力した人・管理者、変更履歴、設定シート（車両・日数）に対応
    20261230-1  画面ロックから戻った直後に警告が一瞬出る不具合、立ち寄り後のGPSのブレで「走っています」が出る不具合、走行中は画面を消さない
+   20261231-1  画面を消さない機能が効かない端末（iPhoneのChromeなど）向けに、見えない無音の動画で画面を消さない予備の仕組み
+   20261231-2  予備の動画を、タイトルの左の小さな車（中央→右→中央→左）に。走行中だけ動き、位置が取れないときは灰色
 */
-const APP_VERSION='20261230-1';
+const APP_VERSION='20261231-2';
 const KEY='tomonari_v2_trip';
 const GAS_URL='https://script.google.com/macros/s/AKfycbxG7_NC7SdwyvrVe8OBGRy7aKKemRdql-29yiHz_40_FVBNj9PgB8xgZuvZBPK0G6PZeg/exec';
 
@@ -559,16 +561,36 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState!==
 let wakeLock=null,wakeState='',wakeTry=0;
 async function wakeOn(){
   if(!(S&&S.phase==='run'&&S.sv&&S.sv[1])){wakeOff();return}
+  nsStart();   // 予備の仕組みも動かしておく（画面を消さない機能を持っていても、効かない端末があるため）
   if(!('wakeLock' in navigator)){wakeState='none';return}
   if(wakeLock||document.visibilityState!=='visible'||Date.now()-wakeTry<30000&&wakeState==='fail')return;
   wakeTry=Date.now();
   try{wakeLock=await navigator.wakeLock.request('screen');wakeState='on';wakeLock.addEventListener('release',()=>{wakeLock=null})}catch(e){wakeState='fail'}
 }
-function wakeOff(){try{if(wakeLock)wakeLock.release()}catch(e){}wakeLock=null}
+function wakeOff(){try{if(wakeLock)wakeLock.release()}catch(e){}wakeLock=null;nsStop()}
+// ---- 予備：画面を消さない機能が効かない端末（iPhoneのChromeなど）向けに、無音の小さな動画をくり返し流して、画面が消えないようにする
+//      動画はタイトルの左の小さな車（中央→右→中央→左）。走行中だけ動き、「メーターが動いている」ことの目印にもなる（20261231-2）
+const NS_SRC='data:video/mp4;base64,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';
+let nsVid=null,nsOn=false;
+function nsEnsure(){
+  if(nsVid)return nsVid;
+  const v=document.getElementById('hd-car-vid');v.muted=true;v.loop=true;v.src=NS_SRC;
+  v.addEventListener('playing',()=>{nsOn=true;carUi()});v.addEventListener('pause',()=>{nsOn=false;carUi()});
+  nsVid=v;return v;
+}
+// タイトルの左：走行中で動画が動いていれば車の動画、そうでなければ絵文字の車
+function carUi(){const on=!!(nsOn&&S&&S.phase==='run'&&S.sv&&S.sv[1]);
+  document.getElementById('hd-car').classList.toggle('hide',on);const v=document.getElementById('hd-car-vid');v.classList.toggle('hide',!on);
+  // 位置が取れていないときは、車を灰色にする（動画は止めない＝画面は消さないまま）
+  const bad=on&&(gpsErr===1||gpsErr===9||(cur()&&cur().type==='leg'&&gpsSilentSec()>=45));v.style.filter=bad?'grayscale(1)':'';v.style.opacity=bad?'0.4':''}
+function nsStart(){try{const v=nsEnsure();v.classList.remove('hide');if(!v.paused)return;const pr=v.play();if(pr&&pr.catch)pr.catch(()=>{carUi()})}catch(e){}}
+function nsStop(){try{if(nsVid&&!nsVid.paused)nsVid.pause()}catch(e){}nsOn=false;try{carUi()}catch(e){}}
+// 画面をさわったときにも始める（自動で再生できない端末のため）
+['touchend','click'].forEach(ev=>document.addEventListener(ev,()=>{if(S&&S.phase==='run'&&S.sv&&S.sv[1])nsStart()},{capture:true,passive:true}));
 function wakeHint(){
   if(!(S&&S.phase==='run'&&S.sv&&S.sv[1]))return'';
-  if(wakeState==='on')return'<div class="hint">📱 走行中は画面を消さない設定です（距離を正しく数えるため）</div>';
-  if(wakeState==='none'||wakeState==='fail')return'<div class="hint" style="color:#7a5a00">📱 この端末では画面が自動で消えます。画面がロックされている間は距離を数えられません（戻ったときに直線で足します）。走行中は 設定 → 画面表示と明るさ → 自動ロック →「なし」がおすすめです。</div>';
+  if(wakeState==='on'||nsOn)return'<div class="hint">📱 走行中は画面を消さない設定です（距離を正しく数えるため）</div>';
+  if(wakeState==='none'||wakeState==='fail')return'<div class="hint" style="color:#7a5a00">📱 この端末では画面が自動で消えます。画面がロックされている間は距離を数えられません（戻ったときに直線で足します）。画面を一度さわると、画面を消さない仕組みが始まることがあります。それでも消えるときは、走行中だけ 設定 → 画面表示と明るさ → 自動ロック →「なし」にしてください。</div>';
   return'';
 }
 // 使っているブラウザに合わせた直し方
@@ -735,7 +757,7 @@ function tick(){
   if(S&&S.phase==='wait'){const d=Math.floor((S.pickupMs-Date.now())/1000);document.getElementById('wait-count').textContent='開始まであと '+mmss(d)}
   {const nw=Date.now();if(nw-lastTickMs>5000)gpsResumeAt=nw;lastTickMs=nw}
   if(S&&S.phase==='run'){
-    if(!wakeLock&&S.sv&&S.sv[1]&&wakeState!=='none')wakeOn();
+    if(S.sv&&S.sv[1]&&((!wakeLock&&wakeState!=='none')||!nsOn))wakeOn();
     if(S.sv&&S.sv[1]&&geoId!==null&&gpsErr!==1&&cur()&&cur().type==='leg'&&Date.now()-Math.max(gpsLastFix,gpsWatchStart)>60000)restartGPS();
     renderNow();
   }
@@ -818,6 +840,7 @@ function renderNow(){
   const st=S.items.filter(i=>i.type==='stop'&&i.svc===3);
   const tot3=st.reduce((a,i)=>a+Math.floor(((i.endMs||Date.now())-i.startMs)/1000),0);
   if(S.phase!=='run')wakeOff();
+  carUi();
   document.getElementById('now-card').innerHTML=`${gpsWarnHtml()}<div class="lab">いま</div><div style="font-weight:800;margin-bottom:6px">${title}</div>${(S.moveDetect&&!isLeg)?`<div class="hint" style="background:#fff4d6;border:2px solid #e0a800;border-radius:12px;padding:10px;color:#7a5a00;font-weight:800">🚐 ${fmt(S.moveDetect.sinceMs)} ごろから車の速さで走っています。${isGap?'':'立ち寄りを終了して、'}出発にしますか？<br><button class="btn" style="margin-top:8px" onclick="acceptMove()">出発にする（${fmt(S.moveDetect.sinceMs)}から）</button><button class="btn ghost" style="margin-top:6px" onclick="dismissMove()">まだ走っていない（10分間表示しない）</button></div>`:''}
    ${(isLeg||(S.sv[1]&&legTotalM()>0))
       ?`<div class="meter"><div class="tile"><div class="tl2">${isLeg?'この区間の時間':'経過時間'}</div><div class="v">${mmss(sec)}</div></div><div class="tile dist"><div class="tl2">走行距離（全区間）</div><div class="v">${(legTotalM()/1000).toFixed(2)}<small>km</small></div></div></div>`
@@ -825,6 +848,7 @@ function renderNow(){
    ${c.svc==='w'?`<div class="hint" style="color:var(--gold);font-weight:800">待機：${Math.floor(sec/60)}分（10分までは無料、超えた分は10分ごとに250円）</div>`:''}${S.sv[3]?`<div class="hint" style="color:var(--purple);font-weight:800">③ 合計 ${Math.floor(tot3/60)}分（立ち寄り${st.length}か所）</div>`:''}`;
 }
 function render(){
+  if(!(S&&S.phase==='run'))wakeOff();   // 走行中でなければ、画面を消さない仕組みを止める
   load_if_null();
   if(!S){show('setup');document.getElementById('hd-sub').textContent='新規';return}
   document.getElementById('hd-sub').textContent=S.member;
