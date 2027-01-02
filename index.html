@@ -247,8 +247,9 @@ input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing
    20270102-2  ①の待機を片道でも使えるように（統合管理の決定B）。待機料は往復と同じ決まり
    20270102-3  受付画面に「今すぐ開始する」（お迎え時刻を入れずに始める）と「お迎え時刻まで待機する」を分けて表示
    20270102-4  「今日／翌日」のボタンをなくし、「あとでお迎え」を押すと時刻の入力が出る形に。立ち寄り中・待機中に画面が消えても、黄色の警告と時間の記録はしない（車で移動中だけ）
+   20270102-5  スプレッドシートへ送る前に、必ず最後の確認（取消の記録・予約の保存にも。利用の記録は文言をそろえる）
 */
-const APP_VERSION='20270102-4';
+const APP_VERSION='20270102-5';
 const KEY='tomonari_v2_trip';
 const GAS_URL='https://script.google.com/macros/s/AKfycbxG7_NC7SdwyvrVe8OBGRy7aKKemRdql-29yiHz_40_FVBNj9PgB8xgZuvZBPK0G6PZeg/exec';
 
@@ -418,6 +419,7 @@ async function saveResv(){
     kaigo:(sv.includes(2)||sv.includes(3))&&g('r-kaigo').checked?'あり':'',plannedMin:(sv.includes(2)||sv.includes(3))?g('r-planned').value:'',
     stops:[...g('r-stops').querySelectorAll('input')].map(i=>i.value.trim()).filter(Boolean),memo:g('r-memo').value.trim(),enteredBy:document.getElementById('driver').value,
     vehicle:g('r-vehicle').value||RCFG.vehicles[0]};
+  if(!await askConfirm((resvEdit?'この内容で予約を直して':'この内容で予約を保存して')+'、スプレッドシートへ送信しますか？\n\n'+dLabel(body.date)+' '+body.time+'　'+member+'\n担当：'+(body.driver||'未定')+(body.stops.length?'\n立ち寄り：'+body.stops.join(' → '):''),'送信する','やめる'))return;
   const b=g('r-save');b.disabled=true;b.textContent='保存中…';
   try{
     withAuth(body);
@@ -792,10 +794,16 @@ function cancelCalc(){
   return{rows,csvT,csvC,t,waive,plan2,fee2,bill2};
 }
 function calcCancel(){const r=cancelCalc();document.getElementById('c-result').innerHTML=r.rows.join('')+(r.waive?`<div class="hint">免除：${document.getElementById('c-reason').value||'理由を選んでください'}</div>`:'')}
-function confirmCancel(){
+async function confirmCancel(){
+  if(confirmCancel.busy)return;
   const r=cancelCalc();
   if(r.waive&&!document.getElementById('c-reason').value){askAlert('免除するときは理由を選んでください');return}
   if(r.waive&&document.getElementById('c-reason').value.startsWith('その他')&&!document.getElementById('c-memo').value.trim()){askAlert('「その他やむを得ない事情」のときはメモを入れてください');return}
+  // 最後の確認（2027-01-02：どの流れでも、スプレッドシートへ送る前に必ず確かめる）
+  const timing={free:'60分前までに連絡あり',late:'60分前を過ぎて取消',none:'連絡なし'}[r.t];
+  const fee8=r.csvC+(r.bill2?r.fee2:0);
+  if(!await askConfirm('この内容で取消を記録（スプレッドシートへ送信）しますか？\n\n'+S.member+'　お迎え予定 '+fmtPick(S.pickupMs)+'\n連絡：'+timing+'\n取消料　明細2：'+r.csvT+'円　明細8：'+fee8+'円'+(r.waive?'\n免除：'+document.getElementById('c-reason').value:'')+'\n\n（送ったあとは、この画面では直せません）','送信する','やめる'))return;
+  confirmCancel.busy=true;setTimeout(()=>{confirmCancel.busy=false},3000);
   saveCancel(r);
   askAlert('取消を記録しました\n明細2：'+r.csvT+'円　明細8：'+(r.csvC+(r.bill2?r.fee2:0))+'円'+(S.sv[2]?'\n②移動支援：予定自己負担'+r.plan2+'円／取消料'+r.fee2+'円（'+(r.bill2?'請求する':'記録のみ・請求しない')+'）':'')+(r.waive?'\n免除：'+document.getElementById('c-reason').value:''));
   document.getElementById('cancel-box').classList.add('hide');S=null;save();render();setTimeout(loadResv,3000);
@@ -1110,7 +1118,7 @@ async function finish(){
   if(finish.busy)return;
   const k0=S.calc||{};
   const noEmp=empNoOf(S.driver)?'':'\n\n⚠ '+S.driver+'さんの社員番号が「ドライバー」シートに入っていません（記録はできます）';
-  if(!await askConfirm('この内容で記録しますか？\n\n'+S.member+'　お支払い合計 '+(k0.grand||0).toLocaleString()+'円\n（記録したあとは、この画面では直せません）'+noEmp,'記録する','やめる'))return;
+  if(!await askConfirm('この内容で記録（スプレッドシートへ送信）しますか？\n\n'+S.member+'　お支払い合計 '+(k0.grand||0).toLocaleString()+'円\n（送ったあとは、この画面では直せません）'+noEmp,'送信する','やめる'))return;
   finish.busy=true;
   document.getElementById('finish-btn').disabled=true;
   finish.rec=buildUseRecord();   // 送り直しても同じ記録（同じ記録ID）を送る
