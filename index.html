@@ -94,11 +94,6 @@ input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing
    <button id="tr-ow" onclick="setTrip(true)">➡ 片道だけ<small>自宅 → 行き先<br>（着いたら終了）</small></button></div>
    <div class="hint">帰りだけ乗る場合も「片道だけ」を選び、お迎え場所を行き先側にしてください。</div></div>
  </div>
- <div class="card"><div class="lab">② お迎え時刻（この時刻に自動でカウント開始）</div>
-  <div class="trip" style="margin-bottom:8px"><button id="pd-0" class="on" onclick="setPickDay(0)">今日<small id="pd-0-d"></small></button>
-   <button id="pd-1" onclick="setPickDay(1)">翌日<small id="pd-1-d"></small></button></div>
-  <input type="time" id="pickup" value="13:00" step="300">
-  <div class="hint">スマホではダイヤルが回る入力になります。夜中（0時すぎ）のお迎えを前の日に準備するときは「翌日」を選んでください。渋滞などで遅れるときは、ここを事前に直してください。「今すぐ開始する」のときは、入れなくてかまいません。</div></div>
  <div class="card hide" id="opt-card"><div class="lab">①のオプション</div>
   <label style="font-size:14px;display:block;margin-bottom:8px"><input type="checkbox" id="opt-pickup"> 迎車・回送（＋300円／1回の利用につき1回）</label>
   <label style="font-size:14px;display:block"><input type="checkbox" id="opt-wheel"> 車椅子（＋300円／1回の利用につき1回）</label></div>
@@ -106,7 +101,12 @@ input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing
   <select id="planned"><option value="60">1時間</option><option value="90">1時間30分</option><option value="120">2時間</option><option value="180">3時間</option><option value="240">4時間</option></select></div>
  <div class="card hide" id="kaigo-card"><label style="font-size:14px"><input type="checkbox" id="kaigo"> 身体介護付き（②移動支援・③自費の料金に反映）</label></div>
  <button class="btn green" onclick="startImmediately()">▶ 今すぐ開始する<br><small style="font-weight:600">今から乗る・付き添う（時刻の入力なし）</small></button>
- <button class="btn" onclick="reserve()">⏰ お迎え時刻まで待機する<br><small style="font-weight:600">今日・翌日の少しあとのお迎え</small></button>
+ <button class="btn" id="later-btn" onclick="openLater()">⏰ あとでお迎え（時刻を選ぶ）<br><small style="font-weight:600">今日のこのあとのお迎え</small></button>
+ <div class="card hide" id="later-box" style="border:2px solid var(--blue)"><div class="lab">お迎え時刻（この時刻に自動でカウント開始）</div>
+  <div id="pd-label" style="font-weight:800;margin-bottom:6px"></div>
+  <input type="time" id="pickup" value="13:00" step="300">
+  <div class="hint">スマホではダイヤルが回る入力になります。夜中（0時すぎ）のお迎えは、その時刻を入れると「翌日にしますか？」と聞きます。渋滞などで遅れるときは、ここを事前に直してください。</div>
+  <button class="btn" id="wait-btn" onclick="reserve()">この時刻まで待機する</button></div>
  <div class="hint" style="text-align:center">明日以降の予約は、画面のいちばん上の「📅 予約」から</div>
 </section>
 
@@ -246,8 +246,9 @@ input[type=time]{font-size:30px;font-weight:800;text-align:center;letter-spacing
    20270102-1  画面を消さない予備の動画を、くり返し再生（loop）をやめて、終わり近くで少し前に戻す方法に（iPhoneのChromeで画面が消えたため）
    20270102-2  ①の待機を片道でも使えるように（統合管理の決定B）。待機料は往復と同じ決まり
    20270102-3  受付画面に「今すぐ開始する」（お迎え時刻を入れずに始める）と「お迎え時刻まで待機する」を分けて表示
+   20270102-4  「今日／翌日」のボタンをなくし、「あとでお迎え」を押すと時刻の入力が出る形に。立ち寄り中・待機中に画面が消えても、黄色の警告と時間の記録はしない（車で移動中だけ）
 */
-const APP_VERSION='20270102-3';
+const APP_VERSION='20270102-4';
 const KEY='tomonari_v2_trip';
 const GAS_URL='https://script.google.com/macros/s/AKfycbxG7_NC7SdwyvrVe8OBGRy7aKKemRdql-29yiHz_40_FVBNj9PgB8xgZuvZBPK0G6PZeg/exec';
 
@@ -489,7 +490,7 @@ function applyResvToForm(r){
   setTrip(r.oneway==='片道だけ');
   g('opt-pickup').checked=!!r.pickup;g('opt-wheel').checked=!!r.wheel;g('kaigo').checked=r.kaigo==='あり';
   if(r.plannedMin&&[...g('planned').options].some(x=>x.value===String(r.plannedMin)))g('planned').value=String(r.plannedMin);
-  g('pickup').value=r.time;setPickDay(Math.max(0,Math.min(1,o)));
+  g('pickup').value=r.time;setPickDay(Math.max(0,Math.min(1,o)));laterTouched=true;document.getElementById('later-box').classList.remove('hide');
   return true;
 }
 const FARE={base15:900,base15Kaigo:1250,unitMin:15,minUnits:4};
@@ -573,7 +574,8 @@ document.addEventListener('visibilitychange',()=>{
 // ---- 走行中に画面が消えた（ロック・ほかのアプリ）ときの記録と、戻ったときの警告（20261231-3）
 // 画面を消す前に止めることはできない（iPhoneの決まり）ので、戻ったときに知らせて、修正履歴に残す
 const GAP_MIN_SEC=15; // これより短いときは知らせない
-function gapStart(ms){if(S&&S.phase==='run'&&S.sv&&S.sv[1]&&!S.hiddenAt){S.hiddenAt=ms;S.hiddenPos=lastPos?{latitude:lastPos.latitude,longitude:lastPos.longitude}:null;save()}}
+// 車で移動中だけ数える（立ち寄り中・待機中は距離を数えないので対象外。2027-01-02）
+function gapStart(ms){if(S&&S.phase==='run'&&S.sv&&S.sv[1]&&!S.hiddenAt&&cur()&&cur().type==='leg'){S.hiddenAt=ms;S.hiddenPos=lastPos?{latitude:lastPos.latitude,longitude:lastPos.longitude}:null;save()}}
 function gapEnd(ms){
   if(!(S&&S.phase==='run'&&S.hiddenAt))return;
   const from=S.hiddenAt,sec=Math.round((ms-from)/1000);S.hiddenAt=null;
@@ -715,8 +717,13 @@ function svcBadges(sv){return [1,2,3].filter(i=>sv[i]).map(i=>`<span class="badg
 let pickDay=0; // 0=今日、1=翌日
 const WD='日月火水木金土';
 function mdw(ms){const d=new Date(ms);return (d.getMonth()+1)+'/'+d.getDate()+'（'+WD[d.getDay()]+'）'}
-function setPickDay(n){pickDay=n;document.getElementById('pd-0').className=n?'':'on';document.getElementById('pd-1').className=n?'on':'';showPickDays()}
-function showPickDays(){const t=Date.now();document.getElementById('pd-0-d').textContent=mdw(t);document.getElementById('pd-1-d').textContent=mdw(t+864e5)}
+function setPickDay(n){pickDay=n;showPickDays()}
+// 「今日／翌日」のボタンはなくした（2027-01-02）。翌日は、予約から準備したときと、過ぎた時刻を入れて「翌日にする」を選んだときだけ
+function showPickDays(){const t=Date.now(),el=document.getElementById('pd-label');if(el)el.textContent=(pickDay?'お迎え日：明日 '+mdw(t+864e5):'お迎え日：今日 '+mdw(t))}
+let laterTouched=false;
+function openLater(){const box=document.getElementById('later-box');box.classList.remove('hide');
+  if(!laterTouched&&pickDay===0){const d=new Date(Date.now()+30*60000);d.setMinutes(Math.ceil(d.getMinutes()/5)*5,0,0);document.getElementById('pickup').value=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')} // 最初は30分後を入れておく
+  showPickDays();box.scrollIntoView({behavior:'smooth',block:'center'})}
 function pickupMs(hhmm,dayOff){const [h,m]=hhmm.split(':').map(Number);const d=new Date();d.setDate(d.getDate()+(dayOff||0));d.setHours(h,m,0,0);return d.getTime()}
 // 予定の表示：今日なら時刻だけ、ほかの日は日付つき
 function fmtPick(ms){const a=new Date(ms),b=new Date();return a.toDateString()===b.toDateString()?fmt(ms):mdw(ms)+' '+fmt(ms)}
@@ -732,7 +739,7 @@ async function reserve(){
   if(!await confirmNight3(ns.pickupMs,'お迎え予定',ns))return;   // 確認が済むまで予約を確定しない
   if(pendingResv&&pendingResv.member===ns.member){ns.resvId=pendingResv.id;ns.planStops=pendingResv.stops||[]}   // スケジュール予約から準備したとき
   pendingResv=null;
-  S=ns;save();setPickDay(0);render();
+  S=ns;save();setPickDay(0);laterTouched=false;document.getElementById('later-box').classList.add('hide');render();
 }
 // 受付画面から、お迎え時刻を入れずに今すぐ開始する（2027-01-02）
 async function startImmediately(){
@@ -1195,6 +1202,7 @@ async function saveEndEdit(r){
   save();closeM();render();
 }
 document.getElementById('member').addEventListener('change',onMemberChange);
+document.getElementById('pickup').addEventListener('input',()=>{laterTouched=true});
 document.getElementById('driver').addEventListener('change',renderResv);
 resvCacheLoad();renderResv();
 document.getElementById('app-ver').textContent='ともなりメーター v2　版 '+APP_VERSION;
